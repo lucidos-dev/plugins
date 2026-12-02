@@ -620,7 +620,6 @@ h3 { font-family: 'Rajdhani', sans-serif; font-size: 22px; font-weight: 600; let
 
 .slide-header {
   width: 100%;
-  min-height: 190px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -795,8 +794,12 @@ h3 { font-family: 'Rajdhani', sans-serif; font-size: 22px; font-weight: 600; let
 .section-indicator {
   position: fixed;
   top: 16px;
-  left: 50%;
-  transform: translateX(-50%);
+  /* Centred without translateX(-50%): a transform can land on a half pixel
+     and rasterise the pill borders and dots soft or jagged, worse under zoom. */
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: fit-content;
   max-width: calc(100% - 4rem);
   overflow-x: auto;
   scrollbar-width: none;
@@ -813,7 +816,7 @@ h3 { font-family: 'Rajdhani', sans-serif; font-size: 22px; font-weight: 600; let
   padding: 4px 11px;
   border-radius: 999px;
   cursor: pointer;
-  transition: all 0.35s ease;
+  transition: opacity 0.35s ease, box-shadow 0.35s ease;
   opacity: 0.35;
   border: 1px solid transparent;
   line-height: 1;
@@ -828,9 +831,14 @@ h3 { font-family: 'Rajdhani', sans-serif; font-size: 22px; font-weight: 600; let
 
 .section-pip.active {
   opacity: 1;
-  background: rgba(255,255,255,0.04);
-  border-color: var(--sec-color);
-  box-shadow: 0 0 20px color-mix(in srgb, var(--sec-color) 20%, transparent);
+  /* The ring is painted as a background, not a border. A 1px border on a
+     fully rounded box rasterises jagged at fractional zoom (1px x 151% is
+     1.51 device px); a background clip antialiases the curve smoothly. */
+  border-color: transparent;
+  background:
+    linear-gradient(color-mix(in srgb, var(--bg, #0a0a0f) 96%, white), color-mix(in srgb, var(--bg, #0a0a0f) 96%, white)) padding-box,
+    linear-gradient(var(--sec-color), var(--sec-color)) border-box;
+  box-shadow: 0 0 14px color-mix(in srgb, var(--sec-color) 14%, transparent);
 }
 
 .pip-dot {
@@ -838,17 +846,22 @@ h3 { font-family: 'Rajdhani', sans-serif; font-size: 22px; font-weight: 600; let
   height: 7px;
   border-radius: 50%;
   background: var(--sec-color);
-  transition: transform 0.3s ease, box-shadow 0.3s ease;
+  transition: width 0.3s ease, height 0.3s ease, margin 0.3s ease, box-shadow 0.3s ease;
   flex-shrink: 0;
 }
 
 .section-pip.active .pip-dot {
-  transform: scale(1.3);
+  /* Grow by size, not transform: scale() rasterises the circle jagged. */
+  width: 9px;
+  height: 9px;
+  margin: -1px;
   box-shadow: 0 0 8px var(--sec-color);
 }
 
 .pip-label {
   font-family: 'Rajdhani', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   font-size: 11px;
   font-weight: 500;
   color: var(--text-dim);
@@ -1619,9 +1632,6 @@ body.ss-editing-disabled .deck {
   /* Icon */
   .icon-large { font-size: 20px; margin-bottom: 6px; }
 
-  /* Slide header */
-  .slide-header { min-height: 90px; }
-
   /* Menu dropdown */
   .menu-dropdown { min-width: 220px; }
   .menu-item { font-size: 13px; padding: 12px 14px; }
@@ -1715,9 +1725,6 @@ body.ss-editing-disabled .deck {
 
   /* Tree */
   .tree { font-size: 11px; padding: 12px 16px; }
-
-  /* Slide header */
-  .slide-header { min-height: 100px; }
 
   /* Icon */
   .icon-large { font-size: 20px; margin-bottom: 6px; }
