@@ -74,10 +74,11 @@ async function boot(table, snap, focus = 't1', read = async () => JSON.stringify
     ui: { applyPreferences() {}, watchPreferences() {}, navigate() {}, ready() {},
           focusedThread: async () => focus, onFocusedThreadChange() {} },
     storage: {
-      ready, valueMax: 8192, quota: 16384,
+      ready,
       local: {
         getItem(key) { return storage.get(key) ?? null; },
         setItem(key, value) { storage.set(key, value); },
+        removeItem(key) { storage.delete(key); },
       },
     },
     threads: { list: async () => [] },
@@ -94,7 +95,10 @@ async function boot(table, snap, focus = 't1', read = async () => JSON.stringify
 
 console.log('\nDevice storage hydrates before startup and survives a widget reload');
 {
-  const storage = new Map([['thread-cost.include-subs', '0']]);
+  const storage = new Map([
+    ['thread-cost.include-subs', '0'],
+    ['thread-cost.subs', '{"cached-root":[["legacy-child","Legacy child"]]}'],
+  ]);
   let hydrate;
   const ready = new Promise(resolve => { hydrate = resolve; });
   let reads = 0;
@@ -113,10 +117,13 @@ console.log('\nDevice storage hydrates before startup and survives a widget relo
     target: { closest: () => ({ dataset: { incl: '1' } }) },
   });
   w.remember('cached-root', new Set(['cached-child']));
+  w.adoptCached('cached-root');
+  ok(w.children().join() === 'cached-child', 'descendants are reused within one widget instance');
+  ok(!storage.has('thread-cost.subs'), 'legacy descendants are removed from device storage');
   const reopened = await boot(shippedTable, snap, 't1', undefined, storage);
   reopened.adoptCached('cached-root');
   ok(reopened.scope(), 'the selected scope survives reload');
-  ok(reopened.children().join() === 'cached-child', 'cached descendants survive reload');
+  ok(reopened.children().length === 0, 'a new widget instance starts with an empty descendant cache');
 }
 
 const gemini = { model: 'gemini-3-flash-preview', producer: 'auxiliary:memory',
@@ -127,12 +134,20 @@ console.log('\n1. the snapshot says how many calls its total leaves out');
   const w = await boot(shippedTable, snapshot({ unpriced: 3 }));
   ok(getEl('total').textContent === '$4.00', 'the total is the priced spend: ' + getEl('total').textContent);
   ok(getEl('unpriced').hidden === false, 'the unpriced line shows');
-  ok(getEl('unpriced').textContent === 'Not included: 3 unpriced calls', getEl('unpriced').textContent);
+  ok(getEl('warning-detail').textContent === 'Not included: 3 unpriced calls', getEl('warning-detail').textContent);
   w.fold(101, 't1', gemini);
   w.render();
   ok(getEl('total').textContent === '$4.00', 'an unpriced live call adds nothing to the total');
-  ok(getEl('unpriced').textContent === 'Not included: 4 unpriced calls', 'but adds to the count: ' + getEl('unpriced').textContent);
+  ok(getEl('warning-detail').textContent === 'Not included: 4 unpriced calls', 'but adds to the count: ' + getEl('warning-detail').textContent);
   ok(w.threadCost('t1').calls === 6, 'and to the calls, as the snapshot counts them');
+}
+
+{
+  document.documentElement.dataset.widgetSize = 'medium';
+  await boot(shippedTable, snapshot({ unpriced: 3 }));
+  ok(getEl('warning-detail').textContent === '3 unpriced', 'the tile shows a short warning');
+  ok(getEl('unpriced').title === 'Not included: 3 unpriced calls', 'the tile retains the full warning as a tooltip');
+  delete document.documentElement.dataset.widgetSize;
 }
 
 console.log('\n2. after the migration, the same live call is priced at the 0.4.4 card');
@@ -148,13 +163,13 @@ console.log('\n2. after the migration, the same live call is priced at the 0.4.4
 console.log('\n3. a thread from the compact list carries its count too');
 {
   await boot(shippedTable, snapshot({ restUnpriced: 2 }), 't9');
-  ok(getEl('unpriced').textContent === 'Not included: 2 unpriced calls', getEl('unpriced').textContent);
+  ok(getEl('warning-detail').textContent === 'Not included: 2 unpriced calls', getEl('warning-detail').textContent);
 }
 
 console.log('\n4. one unpriced call reads in the singular');
 {
   await boot(shippedTable, snapshot({ unpriced: 1 }));
-  ok(getEl('unpriced').textContent === 'Not included: 1 unpriced call', getEl('unpriced').textContent);
+  ok(getEl('warning-detail').textContent === 'Not included: 1 unpriced call', getEl('warning-detail').textContent);
 }
 
 console.log('\n5. compact rows retain unpriced counts beside sessions');
@@ -240,16 +255,16 @@ console.log('\n9. Widget live pricing uses evidenced write lifetimes, tiers and 
   w.fold(101,'t1',{ ...missing, producer: 'codex' }); w.render();
   ok(w.threadCost('t1').unpriced === 0, 'a lifetime-unknown call is not unpriced: its input, reads and output are known');
   ok(getEl('total').textContent === '$4.18', 'it is in the total at the floor: ' + getEl('total').textContent);
-  ok(getEl('unpriced').textContent === '1 call at the base cache write rate, lifetime unknown (Codex reports no lifetime split)',
-     'and the widget says how many and why: ' + getEl('unpriced').textContent);
-  ok(getEl('unpriced').title === getEl('unpriced').textContent, 'the whole note survives the one-line ellipsis as its title');
+  ok(getEl('warning-detail').textContent === '1 call at the base cache write rate, lifetime unknown (Codex reports no lifetime split)',
+     'and the widget says how many and why: ' + getEl('warning-detail').textContent);
+  ok(getEl('unpriced').title === getEl('warning-detail').textContent, 'the full warning remains available as a tooltip');
   const known = await boot({models:{'cache-model':[card]}}, { ...snapshot(), ttl_unknown: { t1: { claude_code: 2, 'auxiliary:memory': 1 } } });
   known.render();
-  ok(getEl('unpriced').textContent === '3 calls at the base cache write rate, lifetime unknown (Claude Code before Lucidos 0.49.0; calls before Lucidos 0.50.0 or on routes without the split)',
-     'snapshot counts carry their reasons: ' + getEl('unpriced').textContent);
+  ok(getEl('warning-detail').textContent === '3 calls at the base cache write rate, lifetime unknown (Claude Code before Lucidos 0.49.0; calls before Lucidos 0.50.0 or on routes without the split)',
+     'snapshot counts carry their reasons: ' + getEl('warning-detail').textContent);
   const old = snapshot(); delete old.ttl_pricing;
   const legacy = await boot(undefined, { ...old, rates:{'cache-model':{in:2,cr:0.2,cw:2.5,out:10}} });
-  ok(/predates cache lifetime pricing/.test(getEl('unpriced').textContent), 'an old snapshot visibly marks its historic totals until refreshed');
+  ok(/predates cache lifetime pricing/.test(getEl('warning-detail').textContent), 'an old snapshot visibly marks its historic totals until refreshed');
   ok(legacy.priceCall(p) === null, 'old compact rates without premiums cannot silently underprice new writes');
 }
 

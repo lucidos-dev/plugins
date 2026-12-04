@@ -13,13 +13,13 @@
   body:focus-visible { outline: none; box-shadow: var(--focus-ring); }
   .meta { color: var(--text-muted); font-size: var(--font-size-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hero { display: grid; gap: var(--space-xs); min-width: 0; }
-  .total { font-size: var(--font-size-3xl); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .total { font-size: var(--font-size-3xl); font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.3; }
   .today { color: var(--text-secondary); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
   .today b { color: var(--accent); font-weight: 600; }
   /* Calls no price card covers: kept out of the total, so the total says it
      is incomplete. Yellow like Token Cost's own "not included" note. */
   .unpriced { color: var(--accent-yellow); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    overflow-wrap: anywhere; }
 
   /* Model mix: one stacked bar, each model its own fill. */
   .mix { display: grid; gap: var(--space-sm); min-width: 0; }
@@ -44,21 +44,12 @@
   /* One row per agent session of this thread, newest last. */
   .sessions .bar i { background: var(--accent-green); }
 
-  /* Scope pill: this thread alone, or with its sub-threads. It never grows
-     past its box: buttons shrink and ellipsize instead of spilling out.
-     Centering is optical, not metric. Each label is trimmed to cap height and
-     baseline (text-box), then flex centers that box. Line-height centering uses
-     the font's ascent and descent, which differ per font, so the label sat high
-     in one theme font and low in another. */
   .scope { display: inline-flex; justify-self: start; align-items: stretch; padding: 0.125rem; gap: 0.125rem; background: var(--bg-secondary);
-    border-radius: var(--radius-round); font-size: var(--font-size-xs); width: max-content; max-width: 100%; min-width: 0; box-sizing: border-box;
-    height: 2rem; flex: none; overflow: hidden; }
-  .scope button { all: unset; box-sizing: border-box; display: flex; align-items: center; justify-content: center; flex: 0 1 auto; min-width: 0;
-    height: 100%; cursor: pointer; padding: 0 var(--space-sm); border-radius: var(--radius-round);
-    color: var(--text-muted); font-weight: 600; white-space: nowrap; transition: background var(--duration-fast), color var(--duration-fast); }
-  .scope button > span { display: block; min-width: 0; text-box: trim-both cap alphabetic;
-    overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
-  /* Same weight pressed or not: a weight change would resize the pill on every tap. */
+    border-radius: var(--radius-round); font-size: var(--font-size-xs); width: max-content; max-width: 100%; min-width: 0; box-sizing: border-box; }
+  .scope button { all: unset; box-sizing: border-box; display: grid; place-items: center; flex: 0 1 auto; min-width: 0;
+    cursor: pointer; padding: 0.25rem var(--space-sm); border-radius: var(--radius-round); text-align: center;
+    color: var(--text-muted); font-weight: 600; line-height: 1.2; transition: background var(--duration-fast), color var(--duration-fast); }
+  .scope button > span { min-width: 0; overflow-wrap: anywhere; }
   .scope button[aria-pressed="true"] { background: var(--accent); color: var(--bg-primary); }
   .scope button:focus-visible { box-shadow: inset 0 0 0 0.125rem var(--text-primary); }
   :root[data-motion="reduce"] .scope button { transition: none; }
@@ -72,7 +63,7 @@
      4. On a fixed-height tile, fit() drops the lowest-value rows until the
         content fits, so nothing is cut in half at the bottom edge. */
   body > * { min-width: 0; }
-  .total { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .total { overflow-wrap: anywhere; }
   /* Spend and call count wrap onto separate lines in a narrow hero column. */
   .today { white-space: normal; }
   .today b { white-space: nowrap; }
@@ -94,7 +85,7 @@
     -webkit-overflow-scrolling: touch; scrollbar-width: thin; scrollbar-color: var(--border-color) transparent; }
 
   /* ---- Dashboard sizes. ---- */
-  html[data-widget-size] body { height: 100vh; overflow: hidden; align-content: start; }
+  html[data-widget-size] body { grid-template-columns: minmax(0, 1fr); height: 100vh; overflow: hidden; align-content: start; }
   /* Small: one square cell. Label, total, mix bar, top model, one line of advice. */
   html[data-widget-size="small"] body { padding: var(--space-md); gap: var(--space-sm); align-content: space-between; }
   html[data-widget-size="small"] .total { font-size: var(--font-size-2xl); }
@@ -118,6 +109,20 @@
   html[data-widget-size="large"] body { gap: var(--space-md); }
   html[data-widget-size="large"] .subs .sub:nth-child(n+4) { display: none; }
   html[data-widget-size="large"] .sessions .sub:nth-child(n+4) { display: none; }
+  .warning-compact { display: none; }
+  @media (max-width: 320px) {
+    html[data-widget-size="large"] body { padding: var(--space-sm); gap: var(--space-sm); }
+  }
+  @media (max-height: 160px) {
+    html[data-widget-size] body { padding: 0.25rem; gap: 0.125rem; }
+    html[data-widget-size] .scope button { padding: 0.125rem 0.25rem; }
+    html[data-widget-size="medium"] body { grid-template-areas: "head head" "hero hero"; }
+    html[data-widget-size="medium"] .hero { grid-template-columns: auto minmax(0, 1fr); align-items: center; }
+    html[data-widget-size="medium"] .today,
+    html[data-widget-size="medium"] .mix { display: none; }
+    html[data-widget-size] .warning-detail { display: none; }
+    html[data-widget-size] .warning-compact { display: inline; }
+  }
   /* Preview: param preview=small|medium|large draws one tile box inline. 10rem cell, 0.75rem gap. */
   html.preview body { height: auto; width: 100%; max-width: 20.75rem; margin: 0 auto; outline: 1px dashed var(--border-color); outline-offset: -1px; overflow: hidden; }
   html.preview[data-widget-size="small"] body { max-width: 10rem; height: 10rem; }
@@ -134,7 +139,7 @@
   <div class="hero">
     <div class="total" id="total">…</div>
     <div class="today" id="today"></div>
-    <div class="unpriced" id="unpriced" hidden></div>
+    <div class="unpriced" id="unpriced" hidden><span class="warning-detail" id="warning-detail"></span><span class="warning-compact">Estimate</span></div>
   </div>
   <div class="mix" id="mix" hidden>
     <div class="stack" id="stack"></div>
@@ -278,8 +283,11 @@ function render() {
   if (ttlCalls) warnings.push(`${ttlCalls.toLocaleString()} call${ttlCalls === 1 ? '' : 's'} at the base cache write rate, lifetime unknown (${Object.keys(ttl).join('; ')})`);
   if (data?.ttl_pricing !== 1) warnings.push('Snapshot predates cache lifetime pricing; totals may omit write premiums until its next refresh.');
   $('unpriced').hidden = !warnings.length;
-  $('unpriced').textContent = warnings.join(' · ');
-  // One line with an ellipsis on a small tile: the whole note stays on hover.
+  const summary = [];
+  if (unpriced) summary.push(`${unpriced.toLocaleString()} unpriced`);
+  if (ttlCalls) summary.push(`${ttlCalls.toLocaleString()} unknown cache lifetimes`);
+  if (data?.ttl_pricing !== 1) summary.push('Older snapshot');
+  $('warning-detail').textContent = document.documentElement.dataset.widgetSize ? summary.join(' · ') : warnings.join(' · ');
   $('unpriced').title = warnings.join(' · ');
   $('today').innerHTML = calls ? `<b>${usd(today)}</b> today<br>${calls.toLocaleString()} calls` : 'No calls yet';
 
@@ -366,26 +374,19 @@ async function loadSubs() {
   }
 }
 
-// Last known sub-thread tree per thread, so a thread you open again paints
-// its full scope at once and the walk only corrects it.
+// Cache only while the widget is open. The live walk can rebuild the tree.
 const INCL_KEY = 'thread-cost.include-subs';
-const SUBS_KEY = 'thread-cost.subs';
+const LEGACY_SUBS_KEY = 'thread-cost.subs';
+const SUB_CACHE_ROOTS = 40;
+const SUB_CACHE_CODE_UNITS = 256 * 1024;
 const subCache = new Map();
-let savedSubs;
 function remember(root, ids) {
   const list = [...ids].map(id => [id, titles.get(id) || '']);
-  subCache.delete(root); subCache.set(root, list);
-  while (subCache.size > 40) subCache.delete(subCache.keys().next().value);
-  const limit = Math.min(lucidos.storage.valueMax, lucidos.storage.quota - SUBS_KEY.length - INCL_KEY.length - 1);
-  let value = JSON.stringify(Object.fromEntries(subCache));
-  for (const [id] of subCache) {
-    if (value.length <= limit) break;
-    subCache.delete(id);
-    value = JSON.stringify(Object.fromEntries(subCache));
-  }
-  if (value !== savedSubs) {
-    store.setItem(SUBS_KEY, value);
-    savedSubs = value;
+  subCache.delete(root);
+  subCache.set(root, list);
+  while (subCache.size > SUB_CACHE_ROOTS) subCache.delete(subCache.keys().next().value);
+  while (JSON.stringify(Object.fromEntries(subCache)).length > SUB_CACHE_CODE_UNITS) {
+    subCache.delete(subCache.keys().next().value);
   }
 }
 function adoptCached(root) {
@@ -593,10 +594,7 @@ function stopTimers() { ticks.forEach(clearInterval); ticks = []; }
 (async () => {
   await lucidos.storage.ready;
   store = lucidos.storage.local;
-  savedSubs = store.getItem(SUBS_KEY);
-  for (const [root, children] of Object.entries(JSON.parse(savedSubs || '{}'))) {
-    subCache.set(root, children);
-  }
+  if (store.getItem(LEGACY_SUBS_KEY) !== null) store.removeItem(LEGACY_SUBS_KEY);
 
   // Include sub-threads: one saved choice, default on. Tapping the pill never opens Token Cost.
   incl = store.getItem(INCL_KEY) !== '0';
