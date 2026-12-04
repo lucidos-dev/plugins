@@ -31,16 +31,29 @@ the provider's own `usage` block. These parts read it:
 
 - `scripts/rollup.py` folds those events into a per-day, per-model rollup at
   `artifacts/token-cost/daily.json`. It is incremental: it resumes from the
-  `last_sequence` recorded in the file and only reads rows above it, then
-  recomputes each touched day in full so a rerun is idempotent. The same pass
-  writes per-session thread rows and spans to `artifacts/token-cost/threads-daily.json`
-  and checkpoint comparisons to `artifacts/token-cost/handoffs.json`.
+  `last_sequence` recorded in the file to find days that gained rows, then
+  recomputes each touched day in full so a rerun is idempotent. The usage query
+  uses a UTC range to find the threads involved and still checks the local day.
+  The same pass writes per-session thread rows and spans to
+  `artifacts/token-cost/threads-daily.json`
+  and checkpoint comparisons to `artifacts/token-cost/handoffs.json`. Handoff
+  comparisons reuse records at the previous cursor and reread the call history
+  of affected threads, including legacy successor threads. A rebuild or a
+  missing or out-of-step handoff file rereads all handoff calls.
+- The first proxy call timestamp is cached in
+  `.lucidos/tmp/token-cost-rollup/proxy-cutover.json` once it exists. A rebuild
+  refreshes it. The run log reports usage rows after deduplication.
+- `scripts/run_detached.py` is what the hourly Token cost rollup trigger runs.
+  It starts `rollup.py` in the background with a 3000-second watchdog so slow
+  runs can finish beyond the trigger's 300-second limit. The next fire reports
+  a failed run with its log tail and starts a retry. The lock, status and log
+  live in `.lucidos/tmp/token-cost-rollup/`.
 - The same trigger writes `artifacts/token-cost/cache.json`, a separate,
   versioned projection of cache evidence, without prompts or stored prices.
   It holds one summed row per day, thread, producer, model, effort, tier and
-  evidence class (about 9 MB for 1.5M calls). It rebuilds from every event in
-  order, streamed through a psql cursor so the calls never sit in memory at
-  once, and only when an event it reads or a long-context cut changed. Runs
+  evidence class. It streams compact positional rows through psql in event
+  order. Captures with a call ID contribute their latest usable usage frame. It rebuilds only
+  when an event it reads or a long-context cut changed. Runs
   with no new usage still check, so status-only changes are covered.
 - The app reads that rollup, then folds anything that has arrived over SSE since
   on top of it, so today's number is live rather than an hour stale. A capped

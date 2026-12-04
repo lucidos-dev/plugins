@@ -1,13 +1,13 @@
 id = "token-cost"
-version = "0.8.1"
+version = "0.8.2"
 name = "Token Cost"
 description = "Live token usage and cost by billing provider, model, type and thread. See Cost by trigger, compare cache spend and savings, and pin the Thread cost widget."
 source = "https://github.com/lucidos-dev/plugins/tree/main/token-cost"
 engine = ">=0.58.0"
 categories = ["developer-tools", "data"]
 icon = "media/icon.svg"
-setup_revision = 2
-setup_reason = "0.5.0 to 0.6.3 stopped reading 0.4.x's pricing.json, so its prices went unpriced. Setup now moves them into Lucidos's price table."
+setup_revision = 3
+setup_reason = "Update the rollup trigger to use the detached launcher so slow runs can finish."
 
 setup = """
 This plugin needs five things wired up: a schedule for its rollup script, the
@@ -32,9 +32,11 @@ sees the result in this thread.
 1. Ask the user how often they want the rollup to run. Hourly at five past
    (`0 5 * * * *`) is a good default: the dashboard folds live calls on top of
    the last rollup, so a longer gap costs nothing but a slower cold start.
-2. Create a **script** trigger with that cron, `app_id = "token-cost"`, running
-   `apps/token-cost/scripts/rollup.py`. Leave `go_to_review` off, it is silent
-   housekeeping. The script prints one line and notifies nothing.
+2. Set up a **script** trigger with that cron, `app_id = "token-cost"`, running
+   `apps/token-cost/scripts/run_detached.py`. Update the existing rollup trigger
+   in place and keep its schedule unless the user changes it. Leave
+   `go_to_review` off. The launcher lets slow rollups finish beyond the
+   trigger's 300-second limit.
 3. Check that `data/config/apis.json` has a `frankfurter` entry. The Settings
    tab's **Update rates** button fetches exchange rates through
    `lucidos.proxy('frankfurter')`. If the entry is missing, add it (no auth):
@@ -64,9 +66,10 @@ sees the result in this thread.
    and run it again. Exit code 0 with `status` `done` on a re-run means
    everything already moved. Do not move, edit or delete `pricing.json`, and
    do not copy a `covered` card by hand.
-5. Run the rollup once so `artifacts/token-cost/daily.json` exists. The first
-   run reads every `ContextCaptured` row and can take a minute on a busy
-   workspace; later runs resume from the recorded sequence.
+5. If `artifacts/token-cost/daily.json` is missing, run the launcher once and
+   check that the detached rollup finishes and writes the file. Its status and
+   log are under `.lucidos/tmp/token-cost-rollup/`. The first rollup reads
+   every `ContextCaptured` row. Later runs resume from the recorded sequence.
 6. **Seed the Thread cost widget.** Run `scripts/token-cost/thread_costs.py`
    once (with `LUCIDOS_WORKSPACE` set, as any run_python or run_bash call has
    it). It prices every call per thread and writes

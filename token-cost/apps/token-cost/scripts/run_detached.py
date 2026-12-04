@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Run the rollup beyond the synchronous trigger's 300-second limit."""
+import fcntl
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+TIMEOUT_S = 3000
+
+
+def run_rollup(workspace: Path, state: Path, lock_fd: int, timeout: float) -> None:
+    """The inherited descriptor holds the lock until this worker exits."""
+    with os.fdopen(lock_fd, "a"), (state / "last-run.log").open("w") as log:
+        started = time.monotonic()
+        script = workspace / "data" / "apps" / "token-cost" / "scripts" / "rollup.py"
+        try:
+            with subprocess.Popen(
+                [sys.executable, str(script)], stdout=log, stderr=subprocess.STDOUT,
+                start_new_session=True,
+            ) as rollup:
+                try:
+                    rc = rollup.wait(timeout=timeout)
+                    why = f"exit {rc}" if rc else None
+                except subprocess.TimeoutExpired:
+                    # Stop any psql or CLI subprocess before releasing the lock.
+                    try:
+                        os.killpg(rollup.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    rc, why = -1, f"timed out after {timeout:g}s"
+        except OSError as error:
+            rc, why = -1, f"could not start rollup: {error}"
+        pending = state / "last-run.tmp"
+        pending.write_text(json.dumps({"rc": rc, "why": why, "seconds": round(time.monotonic() - started)}))
+        pending.replace(state / "last-run.json")
+
+
+def report_previous(state: Path) -> bool:
+    try:
+        status = json.loads((state / "last-run.json").read_text())
+    except FileNotFoundError:
+        return False
+    except ValueError:
+        print("previous detached rollup status is unreadable", file=sys.stderr)
+        return True
+    try:
+        with (state / "last-run.log").open("rb") as log:
+            log.seek(max(0, os.fstat(log.fileno()).st_size - 1500))
+            tail = log.read().decode(errors="replace").strip()
+    except FileNotFoundError:
+        tail = ""
+    if status["rc"]:
+        print(f"previous detached rollup failed ({status['why']}, "
+              f"{status['seconds']}s). Log tail:\n{tail}", file=sys.stderr)
+        return True
+    if tail:
+        print(f"previous run ({status['seconds']}s): {tail.splitlines()[-1]}")
+    return False
+
+
+def launch(workspace: Path, state: Path) -> int:
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (state / "rollup.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("previous rollup still running, skipped this fire")
+            return 0
+
+        failed = report_previous(state)
+
+        subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), "--worker", str(lock.fileno()), str(TIMEOUT_S)],
+            cwd=workspace, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, start_new_session=True, pass_fds=(lock.fileno(),),
+        )
+        print(f"rollup started in the background (up to {TIMEOUT_S}s)")
+        return int(failed)
+
+
+def main() -> int:
+    workspace_path = os.environ.get("LUCIDOS_WORKSPACE")
+    if not workspace_path:
+        sys.exit("LUCIDOS_WORKSPACE is required")
+    workspace = Path(workspace_path).resolve()
+    state = workspace / ".lucidos" / "tmp" / "token-cost-rollup"
+    if sys.argv[1:2] == ["--worker"]:
+        run_rollup(workspace, state, int(sys.argv[2]), float(sys.argv[3]))
+        return 0
+    return launch(workspace, state)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
