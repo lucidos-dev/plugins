@@ -5,10 +5,10 @@ Reads `ContextCaptured` events (every real model call the engine makes emits
 one, with a provider `usage` block) and folds them into a per-day, per-model
 rollup at artifacts/token-cost/daily.json.
 
-Incremental: resumes from `last_sequence` in the existing file and only reads
-rows above it, so a run costs the same whether the store holds 500k events or
-5M. Recomputes the touched days in full rather than adding deltas, so a rerun
-is idempotent.
+Incremental: resumes from `last_sequence` in the existing file to find days
+that gained rows. Recomputes those days in full so a rerun is idempotent.
+An indexed UTC range narrows the search for threads on those local days.
+The run log reports the number of usage rows that survived deduplication.
 
 Set TOKEN_COST_REBUILD=1 to ignore the stored cursor and rebuild every day
 from scratch (needed whenever the aggregation itself changes, since the
@@ -105,7 +105,14 @@ thread_summaries after the usage query, or bare `main_llm` when the origin
 cannot be read. See classify_origins(). daily.json also lists recent threads'
 origins under `thread_origins`, which is how the app files a live call.
 
-State path is anchored on LUCIDOS_WORKSPACE, never on __file__.
+Handoffs reuse records from the previous cursor. Lifecycle events and new
+captures identify which threads need their full call history read again,
+including legacy handoffs into a successor that gained calls. A rebuild or
+a missing or out-of-step handoffs.json reads all handoff calls.
+
+The first proxy timestamp is cached in .lucidos/tmp/token-cost-rollup once
+found. A rebuild refreshes it. Scratch state is anchored on LUCIDOS_WORKSPACE.
+The cache evidence rebuild streams positional rows to keep the transfer small.
 """
 
 import hashlib
@@ -116,6 +123,8 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
+import uuid
 from datetime import datetime, timezone
 from urllib.parse import quote
 from cache_stats import VERSION as CACHE_VERSION, build_cache
@@ -214,16 +223,40 @@ PROXY_CUTOVER_SQL = (
 )
 
 
-def proxy_cutover() -> float | None:
+CUTOVER_STATE = WS / ".lucidos" / "tmp" / "token-cost-rollup" / "proxy-cutover.json"
+
+
+def proxy_cutover(refresh: bool = False) -> float | None:
     """When the engine began recording proxied calls, or None before then."""
+    if not refresh:
+        try:
+            cached = json.loads(CUTOVER_STATE.read_text())
+            if type(cached) in (int, float) and math.isfinite(cached):
+                return float(cached)
+        except (OSError, ValueError):
+            pass
     try:
         raw = psql(PROXY_CUTOVER_SQL)
     except SystemExit:
         return None
-    return float(raw) if raw else None
+    if not raw:
+        if refresh:
+            CUTOVER_STATE.unlink(missing_ok=True)
+        return None
+    cutover = float(raw)
+    CUTOVER_STATE.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=CUTOVER_STATE.parent, delete=False) as f:
+        scratch = pathlib.Path(f.name)
+        try:
+            json.dump(cutover, f)
+            f.close()
+            scratch.replace(CUTOVER_STATE)
+        finally:
+            scratch.unlink(missing_ok=True)
+    return cutover
 
 
-def fold_jev(days: dict, hours: dict, keep_hours: set) -> tuple:
+def fold_jev(days: dict, hours: dict, keep_hours: set, refresh_cutover: bool = False) -> tuple:
     """Add TypeSafe Jev calls to the rollup.
 
     Events first, because they carry the real per-call token counts the API
@@ -258,7 +291,7 @@ def fold_jev(days: dict, hours: dict, keep_hours: set) -> tuple:
             dst["max_in"] = max(dst["max_in"], max_in)
 
     # 1. Real events, the authoritative source, up to the proxy cutover.
-    cutover = proxy_cutover()
+    cutover = proxy_cutover(refresh_cutover)
     cutover_sql = "'infinity'::timestamptz" if cutover is None else f"to_timestamp({cutover})"
     covered = set()
     calls_total = tokens_total = 0
@@ -789,6 +822,7 @@ COPY (
         AND thread_id IN (
           SELECT DISTINCT thread_id FROM events
           WHERE event_type = 'ContextCaptured'
+            AND created >= %(created_from)s AND created < %(created_until)s
             AND """
     + LOCAL_DAY
     + """ = ANY (%(days)s)
@@ -1254,6 +1288,17 @@ SELECT coalesce(json_agg(row_to_json(t) ORDER BY t.seq), '[]'::json) FROM (
 )
 
 
+HANDOFF_DIRTY_SQL = """
+SELECT coalesce(json_agg(DISTINCT thread_id), '[]'::json)
+FROM events
+WHERE sequence > %(since)s AND sequence <= %(max_seq)s
+  AND event_type = 'ContextCaptured' AND thread_id IS NOT NULL
+  AND payload->'usage' IS NOT NULL
+  AND payload->>'producer' IN ('claude_code', 'codex')
+  AND payload->>'parent_tool_use_id' IS NULL;
+"""
+
+
 def call_bundles(calls: list) -> dict:
     """Calls as THREAD_FIELDS rows keyed producer|model[|effort], the shape
     the app prices. A Flex call over the long cut stays in `long` only."""
@@ -1378,11 +1423,46 @@ def build_handoffs(events: list, calls: list) -> list:
     return out
 
 
-def handoffs_payload(long_cut: str, max_seq: int) -> dict:
-    """handoffs.json, from two reads."""
-    fill = lambda sql: sql.replace("%(max_seq)s", str(max_seq)).replace(LONG_CUT_MARK, long_cut)
-    events = json.loads(psql(fill(HANDOFF_EVENTS_SQL)) or "[]")
-    calls = json.loads(psql(fill(HANDOFF_CALLS_SQL)) or "[]")
+def handoff_records(long_cut: str, max_seq: int, previous: dict | None) -> list:
+    since = previous["last_sequence"] if previous is not None else 0
+
+    def read(sql):
+        return read_json_rows(sql.replace("%(max_seq)s", str(max_seq))
+                              .replace("%(since)s", str(since)).replace(LONG_CUT_MARK, long_cut))
+
+    events = read(HANDOFF_EVENTS_SQL)
+    if previous is None:
+        return build_handoffs(events, read(HANDOFF_CALLS_SQL))
+
+    changed = set(read(HANDOFF_DIRTY_SQL))
+    changed.update(e["thread"] for e in events if e["seq"] > since)
+    legacy = [(e["thread"], e["successor"]) for e in events
+              if e["type"] == "SuccessorThreadSpawned" and e.get("successor")]
+    # A legacy record depends on the calls of both threads. Rebuilding its
+    # source also requires the other successors it handed off to.
+    dirty = changed | {source for source, target in legacy if target in changed}
+    thread_order = {tid: i for i, tid in enumerate(dict.fromkeys(e["thread"] for e in events))}
+    dirty.intersection_update(thread_order)
+    if not dirty:
+        return previous["handoffs"]
+
+    call_threads = dirty | {target for source, target in legacy if source in dirty}
+    # All IDs came from UUID columns or the legacy target already validated
+    # by HANDOFF_EVENTS_SQL. Read the complete history to preserve windows
+    # and narrative turns that started before the cursor.
+    ids = ",".join("'" + str(uuid.UUID(tid)) + "'" for tid in sorted(call_threads) if tid)
+    sql = HANDOFF_CALLS_SQL.replace(_HANDOFF_THREADS, f"({ids})")
+    calls = read(sql) if ids else []
+    records = [h for h in previous["handoffs"] if h["thread"] not in dirty]
+    records.extend(build_handoffs([e for e in events if e["thread"] in dirty], calls))
+    # build_handoffs sorts by second, preserving first-event thread order
+    # and then handoff sequence for ties.
+    records.sort(key=lambda h: (h["at"] or "", thread_order[h["thread"]]))
+    return records
+
+
+def handoffs_payload(long_cut: str, max_seq: int, previous: dict | None = None) -> dict:
+    records = handoff_records(long_cut, max_seq, previous)
     return {
         "generated": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "last_sequence": max_seq,
@@ -1400,7 +1480,7 @@ def handoffs_payload(long_cut: str, max_seq: int) -> dict:
             "checkpoint it ran at, pays the verdict the handoff estimate gave there. threads maps "
             "each thread id to its title."
         ),
-        "handoffs": build_handoffs(events, calls),
+        "handoffs": records,
     }
 
 
@@ -1520,7 +1600,7 @@ def read_json_rows(sql: str) -> list:
     """A JSON-array query's rows. A failed read stops the run (psql exits)."""
     rows = json.loads(psql(sql) or "[]")
     if not isinstance(rows, list):
-        sys.exit("not rolling up triggers: a query did not read as a list")
+        sys.exit("not rolling up: a query did not read as a list")
     return rows
 
 
@@ -1558,8 +1638,30 @@ SELECT coalesce(json_agg(row_to_json(t) ORDER BY t.seq), '[]'::json) FROM (
     FROM events WHERE event_type = 'CacheKeepAliveStatusChanged'
 ) t;
 """
-CACHE_SQL = """
-SELECT row_to_json(t) FROM (
+# Captures with a call ID may have multiple usage frames. Select the newest
+# usable frame per thread and call before streaming evidence in event order.
+# Older captures without IDs use cache_stats.scan's signature heuristic.
+CACHE_FINAL_FRAME_SQL = """
+SELECT max(sequence)
+FROM events
+WHERE event_type = 'ContextCaptured'
+  AND payload->>'usage' IS NOT NULL
+  AND nullif(payload->>'api_call_id', '') IS NOT NULL
+GROUP BY thread_id, payload->>'api_call_id'
+"""
+
+CACHE_CAPTURE_FILTER = """event_type = 'ContextCaptured' AND payload->>'usage' IS NOT NULL
+          AND (nullif(payload->>'api_call_id', '') IS NULL
+               OR sequence IN (""" + CACHE_FINAL_FRAME_SQL + """))"""
+
+# A cache rebuild can stream many events. Encode the columns as an
+# array so their names travel once in the code instead of on every row.
+CACHE_ROW_FIELDS = (
+    "id", "thread", "seq", "type", "day", "at", "model", "producer", "purpose",
+    "session", "parent", "anchor", "effort", "duration_ms", "usage", "long",
+    "keep_alive", "continuity", "successor", "api_call_id",
+)
+CACHE_SQL = "SELECT json_build_array(" + ", ".join(f"t.{field}" for field in CACHE_ROW_FIELDS) + """) FROM (
   SELECT id::text AS id, thread_id::text AS thread, sequence AS seq,
          event_type AS type,
          to_char(""" + LOCAL_DAY + """, 'YYYY-MM-DD') AS day,
@@ -1574,9 +1676,10 @@ SELECT row_to_json(t) FROM (
          (payload->'usage'->>'input_tokens')::bigint > """ + LONG_CUT_MARK + """ AS long,
          payload->'origin'->'reason'->>'kind' = 'cache_keep_alive' AS keep_alive,
          payload->'continuity'->>'kind' AS continuity,
-         payload->>'successor_thread_id' AS successor
+         payload->>'successor_thread_id' AS successor,
+         payload->>'api_call_id' AS api_call_id
     FROM events
-   WHERE (event_type = 'ContextCaptured' AND payload->'usage' IS NOT NULL)
+   WHERE (""" + CACHE_CAPTURE_FILTER + """)
       OR (event_type = 'PromptInjected' AND payload->'origin'->'reason'->>'kind' = 'cache_keep_alive')
       OR event_type IN ('SessionStarted', 'SuccessorThreadSpawned')
    ORDER BY sequence
@@ -1592,7 +1695,7 @@ CACHE_HEAD_SQL = (
 
 
 def psql_rows(sql: str):
-    """Each row of a one-column query, parsed as JSON, as psql streams it.
+    """Decode the positional cache rows as psql streams them.
     FETCH_COUNT makes psql read through a cursor instead of buffering all."""
     proc = subprocess.Popen(
         ["psql", os.environ["LUCIDOS_DATABASE_URL"], "-A", "-t", "-v", "FETCH_COUNT=5000", "-c", sql],
@@ -1600,7 +1703,7 @@ def psql_rows(sql: str):
     )
     for line in proc.stdout:
         if line.strip():
-            yield json.loads(line)
+            yield dict(zip(CACHE_ROW_FIELDS, json.loads(line), strict=True))
     err = proc.stderr.read()
     if proc.wait():
         sys.exit(f"psql failed: {err.strip()}")
@@ -1761,7 +1864,13 @@ def main() -> None:
     # rollup ran (a minute or more on a rebuild) would be in both the stored
     # day and the live tail, and counted twice until the next run.
     ceiling = lambda sql: sql.replace("%(days)s", day_array).replace("%(max_seq)s", str(max_seq))
-    rows = json.loads(psql(ceiling(ROLLUP_SQL.replace(LONG_CUT_MARK, long_cut))))
+    # Give PostgreSQL an indexable UTC envelope for the touched local days.
+    # Timezone offsets are less than a day. The local-day predicate still
+    # decides exactly which threads to read.
+    usage_sql = ceiling(ROLLUP_SQL.replace(LONG_CUT_MARK, long_cut))
+    usage_sql = usage_sql.replace("%(created_from)s", f"'{touched[0]} 00:00:00+00'::timestamptz - interval '24 hours'")
+    usage_sql = usage_sql.replace("%(created_until)s", f"'{touched[-1]} 00:00:00+00'::timestamptz + interval '48 hours'")
+    rows = json.loads(psql(usage_sql))
     # A failed read stops the run (psql exits): carrying on would file every
     # agent call of the touched days as unknown, and an incremental run never
     # revisits them.
@@ -1771,19 +1880,6 @@ def main() -> None:
     origins = classify_origins(summaries)
     roots = fire_roots(trigger_threads, spawns)
     parents = thread_parents(trigger_threads)
-
-    # Diagnostic only, and counted separately: the rollup query filters the
-    # duplicates out inside the same subquery, so it cannot also count them.
-    raw_rows = int(
-        psql(
-            ceiling(
-                "SELECT count(*) FROM events WHERE event_type = 'ContextCaptured' "
-                "AND payload->'usage' IS NOT NULL AND sequence <= %(max_seq)s "
-                f"AND {LOCAL_DAY} = ANY (%(days)s);"
-            )
-        )
-        or 0
-    )
 
     def blank() -> dict:
         return {
@@ -1885,7 +1981,7 @@ def main() -> None:
     keep_hours = set(sorted(days)[-HOURS_DAYS:])
     hours = {d: v for d, v in hours.items() if d in keep_hours}
 
-    jev_calls, jev_tokens = fold_jev(days, hours, keep_hours)
+    jev_calls, jev_tokens = fold_jev(days, hours, keep_hours, refresh_cutover=bool(why))
 
     # Jev calls carry no thread, so they sit under the empty thread id, which
     # the app shows as "No thread". Copied from the day rows fold_jev just
@@ -1911,7 +2007,16 @@ def main() -> None:
     t_hours = {d: {hr: as_rows(v) for hr, v in by_hour.items()} for d, by_hour in t_hours.items()}
     tr_calls = {d: as_rows(v) for d, v in sorted(tr_calls.items())}
     tids = {t for v in t_days.values() for t in v}
-    handoffs = handoffs_payload(long_cut, max(max_seq, since))
+    previous_handoffs = None
+    if since:
+        try:
+            saved = json.loads(HANDOFFS_OUT.read_text())
+        except (OSError, ValueError):
+            saved = None
+        if (isinstance(saved, dict) and saved.get("last_sequence") == since
+                and isinstance(saved.get("handoffs"), list)):
+            previous_handoffs = saved
+    handoffs = handoffs_payload(long_cut, max_seq, previous_handoffs)
     handoff_tids = {t for h in handoffs["handoffs"] for t in (h["thread"], h["to_thread"]) if t}
     meta = thread_meta(tids | handoff_tids)
     # A rebuild starts the spans over from the first call, as it does the
@@ -2012,8 +2117,7 @@ def main() -> None:
     triggers = triggers_payload(trigger_threads, spawns, tr_calls, payload["last_sequence"])
 
     # daily.json first: if a later file then fails, the next run sees the
-    # cursors disagree and rebuilds them all. The handoff file is rebuilt
-    # whole each run, so it needs no cursor of its own.
+    # cursors disagree and rebuilds the affected files.
     for rel, text in (("artifacts/token-cost/daily.json", json.dumps(payload, separators=(",", ":"))),
                       ("artifacts/token-cost/threads-daily.json", dumps_by_day(threads_payload)),
                       ("artifacts/token-cost/handoffs.json", json.dumps(handoffs, separators=(",", ":"))),
@@ -2022,8 +2126,7 @@ def main() -> None:
     write_cache_stats(long_cut, split)
     print(
         f"rolled up {len(touched)} day(s) {touched[0]}..{touched[-1]}, "
-        f"seq {since} -> {max_seq}, kept {kept} of {raw_rows} rows "
-        f"({max(0, raw_rows - kept)} re-delivered frame(s) dropped), "
+        f"seq {since} -> {max_seq}, {kept} usage rows after deduplication, "
         f"{total_secs}s of voice, {len(handoffs['handoffs'])} handoff(s), "
         f"{len(triggers['triggers'])} trigger(s)"
     )

@@ -66,6 +66,7 @@ class CacheEvidence(unittest.TestCase):
         sql = sql.replace(rollup._USAGE_TUPLE, "json_array(" + rollup._USAGE_TUPLE.strip()[1:-1] + ")")
         sql = sql.replace(rollup.LOCAL_DAY, "date(created)").replace(rollup.LOCAL_HOUR, "cast(strftime('%H', created) AS INTEGER)")
         sql = sql.replace("= ANY (%(days)s)", "IN ('2026-10-20')").replace("%(max_seq)s", "100").replace(rollup.LONG_CUT_MARK, "200000")
+        sql = sql.replace("%(created_from)s", "'2026-10-19'").replace("%(created_until)s", "'2026-10-22'")
         sql = re.sub(r"::(?:bigint|int|text|uuid|date)\b", "", sql)
         db = sqlite3.connect(":memory:"); db.row_factory = sqlite3.Row
         db.create_function("btrim", 1, lambda value: value.strip() if value is not None else None)
@@ -249,6 +250,7 @@ class CacheEvidence(unittest.TestCase):
         self.assertEqual((row["model"], row["session"], row["duration_ms"], row["long"]), ("served", 2, 123, 1))
         self.assertEqual(json.loads(row["usage"]), payload["usage"])
         self.assertNotIn("PRIVATE PROMPT", json.dumps(row))
+        self.assertEqual(tuple(row), rollup.CACHE_ROW_FIELDS)
 
     def test_partial_and_first_writes_are_their_own_classes(self):
         rows = calls([call(1, write=1000), call(2, 2, write=100, read=1000), call(3, 3, read=1100)])

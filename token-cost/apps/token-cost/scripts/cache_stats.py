@@ -16,7 +16,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts" / "token-cost"))
 from cache_usage import TTLS, write_parts
 
-VERSION = 4
+VERSION = 5
 # One summed row per distinct key; `calls` onwards are sums.
 CALL_FIELDS = ("day", "thread", "producer", "model", "effort", "tier", "long", "ping", "cause",
                "ttl_known", "calls", "in", "cache_read", "cache_write", "out",
@@ -82,9 +82,13 @@ def scan(events, statuses=(), tz="UTC", on_call=None):
         u = e["usage"]
         producer = e.get("producer") or "unknown"
         scope = (tid, e.get("session"), producer, e.get("parent"))
-        signature = tuple(u.get(f, 0) or 0 for f in
-                          ("input_tokens", "cache_read_tokens", "cache_creation_tokens", "output_tokens"))
-        if producer == "claude_code" and frames.get(scope) == signature:
+        signature = (
+            u.get("input_tokens") or 0,
+            u.get("cache_read_tokens") or 0,
+            u.get("cache_creation_tokens") or 0,
+            u.get("output_tokens") or 0,
+        )
+        if producer == "claude_code" and not e.get("api_call_id") and frames.get(scope) == signature:
             continue
         frames[scope] = signature
         ping = e.get("purpose") == "cache_keep_alive" or e.get("anchor") in anchors
@@ -96,7 +100,7 @@ def scan(events, statuses=(), tz="UTC", on_call=None):
         own_context = old is not None
         if not old and main and boundaries.get(tid) == "handoff":
             old = prior.get((predecessors.get(tid), *stream[1:]))
-        parts = write_parts(u)
+        parts = write_parts(u) if signature[2] else None
         started = stamp(e["at"]) - (e.get("duration_ms") or 0) / 1000
         cause = None
         if signature[2]:

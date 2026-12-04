@@ -3028,7 +3028,7 @@
         cacheState = 'loading';
         try {
           const doc = JSON.parse(await lucidos.data.read(CACHE_STATS));
-          if (![2, 3, 4].includes(doc.version) || !Array.isArray(doc.fields) || !Array.isArray(doc.calls) || !Array.isArray(doc.savings)) throw new Error('Unsupported cache evidence');
+          if (![2, 3, 4, 5].includes(doc.version) || !Array.isArray(doc.fields) || !Array.isArray(doc.calls) || !Array.isArray(doc.savings)) throw new Error('Unsupported cache evidence');
           // One summed row per day, thread, producer, model, effort, tier and
           // evidence class, as arrays in `fields` order.
           cacheDoc = { ...doc, calls: doc.calls.map((r) => Object.fromEntries(doc.fields.map((f, i) => [f, r[i]]))) };

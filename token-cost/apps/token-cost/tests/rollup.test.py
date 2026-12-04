@@ -307,12 +307,12 @@ def jev_fold(cutover):
             return "" if cutover is None else str(cutover)
         return "[]"
 
-    real_psql, real_ws = rollup.psql, rollup.WS
-    rollup.psql, rollup.WS = fake_psql, ws
+    real_psql, real_ws, real_cutover = rollup.psql, rollup.WS, rollup.CUTOVER_STATE
+    rollup.psql, rollup.WS, rollup.CUTOVER_STATE = fake_psql, ws, ws / "cutover.json"
     try:
         calls, _ = rollup.fold_jev({}, {}, set())
     finally:
-        rollup.psql, rollup.WS = real_psql, real_ws
+        rollup.psql, rollup.WS, rollup.CUTOVER_STATE = real_psql, real_ws, real_cutover
     return calls, asked
 
 
@@ -325,6 +325,20 @@ calls, asked = jev_fold(None)
 check("before any proxied row, every drive counts", calls, 8)
 check("before any proxied row, every event counts",
       any("'infinity'::timestamptz" in q for q in asked), True)
+
+with tempfile.TemporaryDirectory() as tmp:
+    real_psql, real_cutover = rollup.psql, rollup.CUTOVER_STATE
+    rollup.CUTOVER_STATE = pathlib.Path(tmp) / "cutover.json"
+    answers = iter(("", "123.5", "456.5", ""))
+    rollup.psql = lambda sql: next(answers)
+    try:
+        check("an unknown proxy cutover is retried", [rollup.proxy_cutover(), rollup.proxy_cutover()], [None, 123.5])
+        check("an established cutover skips the query", rollup.proxy_cutover(), 123.5)
+        check("a rebuild refreshes the cutover", rollup.proxy_cutover(refresh=True), 456.5)
+        check("a rebuild before cutover clears the old timestamp",
+              (rollup.proxy_cutover(refresh=True), rollup.CUTOVER_STATE.exists()), (None, False))
+    finally:
+        rollup.psql, rollup.CUTOVER_STATE = real_psql, real_cutover
 
 # 15. Every query stops at the cursor the run writes. The app counts each row
 # above the cursor live, so a row that landed while the rollup ran (a minute on
@@ -358,23 +372,24 @@ def run_main(head, ws=None, cache_head="0"):
         return iter(())
 
     real = (rollup.psql, rollup.subprocess.run, rollup.OUT, rollup.THREADS_OUT, rollup.TRIGGERS_OUT,
-            rollup.WS, rollup.psql_rows)
+            rollup.HANDOFFS_OUT, rollup.WS, rollup.psql_rows)
     tmp = ws or pathlib.Path(tempfile.mkdtemp())
     rollup.psql, rollup.subprocess.run, rollup.OUT, rollup.THREADS_OUT, rollup.TRIGGERS_OUT, rollup.WS = (
         fake_psql, fake_run, tmp / "daily.json", tmp / "threads-daily.json", tmp / "triggers.json", tmp)
+    rollup.HANDOFFS_OUT = tmp / "handoffs.json"
     rollup.psql_rows = fake_rows
     try:
         rollup.main()
     finally:
         (rollup.psql, rollup.subprocess.run, rollup.OUT, rollup.THREADS_OUT, rollup.TRIGGERS_OUT,
-         rollup.WS, rollup.psql_rows) = real
+         rollup.HANDOFFS_OUT, rollup.WS, rollup.psql_rows) = real
     return asked, written
 
 
 with_pricing({"gpt-5.5": GPT})
 asked, written = run_main("4242|2026-10-10")
 reads = [q for q in asked if "= ANY (ARRAY[" in q]
-check("the rollup, the voice pass and the row count all ran", len(reads), 3)
+check("the rollup and the voice pass ran without the diagnostic count", len(reads), 2)
 check("each stops at the cursor", all("sequence <= 4242" in q for q in reads), True)
 check("no placeholder is left in any query", any("%(" in q for q in asked), False)
 check("the cursor written is that same ceiling", written and written[0]["last_sequence"], 4242)
@@ -387,13 +402,13 @@ check("the handoff file carries the window, the fields and the thread titles",
       (written[2].get("window"), written[2].get("fields") == list(rollup.THREAD_FIELDS), "threads" in written[2]),
       (rollup.HANDOFF_WINDOW, True, True))
 check("the handoff reads stop at the cursor too",
-      [q for q in asked if "parent_tool_use_id" in q and "row_to_json(t) FROM" not in q] != []
-      and all("sequence <= 4242" in q for q in asked if "parent_tool_use_id" in q and "row_to_json(t) FROM" not in q), True)
+      [q for q in asked if "parent_tool_use_id" in q and "ORDER BY t.seq" in q] != []
+      and all("sequence <= 4242" in q for q in asked if "parent_tool_use_id" in q and "ORDER BY t.seq" in q), True)
 idle_ws = pathlib.Path(tempfile.mkdtemp())
 asked_idle, written_idle = run_main("0|", idle_ws, cache_head="77")
 check("a rollup without new calls still rebuilds cache evidence", len(written_idle), 1)
 check("old snapshots gain a versioned cache file without a rebuild", written_idle[0].get("version"), rollup.CACHE_VERSION)
-streamed = [q for q in asked_idle if q.lstrip().startswith("SELECT row_to_json(t) FROM")]
+streamed = [q for q in asked_idle if q.startswith("SELECT json_build_array(t.id,")]
 check("the cache events stream, one row per line, in sequence order",
       len(streamed) == 1 and "ORDER BY sequence" in streamed[0] and "json_agg" not in streamed[0], True)
 check("their long-context cut is filled in", rollup.LONG_CUT_MARK in streamed[0], False)
@@ -663,10 +678,11 @@ def run_origin_main(rows, secs, summaries):
         return Done()
 
     real = (rollup.psql, rollup.subprocess.run, rollup.OUT, rollup.THREADS_OUT, rollup.TRIGGERS_OUT,
-            rollup.WS, rollup.psql_rows)
+            rollup.HANDOFFS_OUT, rollup.WS, rollup.psql_rows)
     tmp = pathlib.Path(tempfile.mkdtemp())
     rollup.psql, rollup.subprocess.run, rollup.OUT, rollup.THREADS_OUT, rollup.TRIGGERS_OUT, rollup.WS = (
         fake_psql, fake_run, tmp / "daily.json", tmp / "threads-daily.json", tmp / "triggers.json", tmp)
+    rollup.HANDOFFS_OUT = tmp / "handoffs.json"
     rollup.psql_rows = lambda sql: iter(())
     try:
         rollup.main()
@@ -675,7 +691,7 @@ def run_origin_main(rows, secs, summaries):
         exited = str(e)
     finally:
         (rollup.psql, rollup.subprocess.run, rollup.OUT, rollup.THREADS_OUT, rollup.TRIGGERS_OUT,
-         rollup.WS, rollup.psql_rows) = real
+         rollup.HANDOFFS_OUT, rollup.WS, rollup.psql_rows) = real
     return asked, written, exited
 
 
@@ -844,6 +860,60 @@ check("a legacy successor thread is a handoff of kind thread",
 check("its last turn is measured as the narrative turn",
       sum(r[0] for r in hs[0]["narrative"].values()), 2)
 check("and the new thread's first calls are after", sum(r[0] for r in hs[0]["after"].values()), 1)
+
+# Reuse already measured threads, while reading both sides of a legacy
+# handoff and the complete narrative of a session handoff across the cursor.
+a, b, c = [f"00000000-0000-0000-0000-{n:012d}" for n in range(1, 4)]
+events = [dict(e, thread=a) for e in EVENTS]
+events += [ev(4, "CodingAgentIdled", thread=b),
+           ev(9, "SuccessorThreadSpawned", thread=b, successor=c)]
+calls = [dict(r, thread=a) for r in CALLS if r["seq"] != 29]
+calls += [call(3, None, thread=b), call(29, None, thread=c)]
+events.sort(key=lambda e: e["seq"])
+calls.sort(key=lambda r: r["seq"])
+
+def handoff_run(max_seq, previous=None, changed=()):
+    asked = []
+
+    def fake(sql):
+        asked.append(sql)
+        if "SELECT coalesce(json_agg(DISTINCT thread_id)" in sql:
+            return json.dumps(changed)
+        if "AS continuity" in sql:
+            return json.dumps([e for e in events if e["seq"] <= max_seq])
+        return json.dumps([r for r in calls if r["seq"] <= max_seq
+                           and (rollup._HANDOFF_THREADS in sql or f"'{r['thread']}'" in sql)])
+
+    real = rollup.psql
+    rollup.psql = fake
+    try:
+        return rollup.handoffs_payload("200000", max_seq, previous), asked
+    finally:
+        rollup.psql = real
+
+seed, _ = handoff_run(24)
+started, _ = handoff_run(26, seed)
+check("a new handoff lifecycle event is enough to refresh its thread",
+      started["handoffs"], handoff_run(26)[0]["handoffs"])
+resumed, queries = handoff_run(28, started, [a])
+check("the handoff resume checks the bounded cursor interval",
+      any("sequence > 26 AND sequence <= 28" in q for q in queries), True)
+check("a handoff across the cursor retains its narrative and matches a rebuild",
+      resumed["handoffs"], handoff_run(28)[0]["handoffs"])
+check("resume only fetches calls for dirty threads",
+      (f"'{a}'" in queries[-1], f"'{b}'" in queries[-1]), (True, False))
+legacy_resumed, queries = handoff_run(29, resumed, [c])
+check("new successor calls refresh their legacy source",
+      legacy_resumed["handoffs"], handoff_run(29)[0]["handoffs"])
+check("refreshing a legacy handoff fetches both threads",
+      (f"'{b}'" in queries[-1], f"'{c}'" in queries[-1], f"'{a}'" in queries[-1]), (True, True, False))
+unchanged, queries = handoff_run(30, legacy_resumed)
+check("resume skips the calls query when no handoff thread changes",
+      (len(queries), unchanged["handoffs"]), (2, legacy_resumed["handoffs"]))
+rebuilt, queries = handoff_run(69)
+check("rebuild reads all handoff calls and bypasses the dirty-thread check",
+      (len(queries), rollup._HANDOFF_THREADS in queries[-1], rebuilt["handoffs"]),
+      (2, True, rollup.build_handoffs(events, calls)))
 
 # A long call keeps its tokens in `long`, as the app prices it.
 row = rollup.call_bundles([call(1, "1", tokens=300000, long=True)])["claude_code|claude-opus-5-5|medium"]
