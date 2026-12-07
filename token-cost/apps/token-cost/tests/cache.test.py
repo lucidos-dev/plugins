@@ -234,7 +234,7 @@ class CacheEvidence(unittest.TestCase):
     def test_sql_projects_real_payload_fields_without_prompt_content(self):
         # Execute the shipped projection, adapting only Postgres casts/date
         # formatting and regexp_replace to SQLite, as the rollup suite does.
-        sql = rollup.CACHE_SQL.split("FROM (", 1)[1].rsplit(") t;", 1)[0]
+        sql = rollup.CACHE_SQL.split("FROM (", 1)[1].rsplit("\n) t\n", 1)[0]
         sql = sql.replace(rollup.LOCAL_DAY, "'2026-10-20'").replace("created AT TIME ZONE 'UTC'", "created")
         sql = sql.replace(rollup.LONG_CUT_MARK, "50")
         sql = re.sub(r"::(?:text|float8|bigint)", "", sql)

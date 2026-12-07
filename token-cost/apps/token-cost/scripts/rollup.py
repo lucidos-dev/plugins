@@ -1641,19 +1641,8 @@ SELECT coalesce(json_agg(row_to_json(t) ORDER BY t.seq), '[]'::json) FROM (
 # Captures with a call ID may have multiple usage frames. Select the newest
 # usable frame per thread and call before streaming evidence in event order.
 # Older captures without IDs use cache_stats.scan's signature heuristic.
-CACHE_FINAL_FRAME_SQL = """
-SELECT max(sequence)
-FROM events
-WHERE event_type = 'ContextCaptured'
-  AND payload->>'usage' IS NOT NULL
-  AND nullif(payload->>'api_call_id', '') IS NOT NULL
-GROUP BY thread_id, payload->>'api_call_id'
-"""
-
-CACHE_CAPTURE_FILTER = """event_type = 'ContextCaptured' AND payload->>'usage' IS NOT NULL
-          AND (nullif(payload->>'api_call_id', '') IS NULL
-               OR sequence IN (""" + CACHE_FINAL_FRAME_SQL + """))"""
-
+# Rank eligible frames once so deduplication can use an external sort at
+# default work_mem. Event type keeps other evidence out of capture partitions.
 # A cache rebuild can stream many events. Encode the columns as an
 # array so their names travel once in the code instead of on every row.
 CACHE_ROW_FIELDS = (
@@ -1678,12 +1667,22 @@ CACHE_SQL = "SELECT json_build_array(" + ", ".join(f"t.{field}" for field in CAC
          payload->'continuity'->>'kind' AS continuity,
          payload->>'successor_thread_id' AS successor,
          payload->>'api_call_id' AS api_call_id
-    FROM events
-   WHERE (""" + CACHE_CAPTURE_FILTER + """)
-      OR (event_type = 'PromptInjected' AND payload->'origin'->'reason'->>'kind' = 'cache_keep_alive')
-      OR event_type IN ('SessionStarted', 'SuccessorThreadSpawned')
-   ORDER BY sequence
-) t;
+    FROM (
+      SELECT events.*,
+             row_number() OVER (
+               PARTITION BY event_type, thread_id, payload->>'api_call_id'
+               ORDER BY sequence DESC
+             ) AS frame_rank
+      FROM events
+      WHERE (event_type = 'ContextCaptured' AND payload->>'usage' IS NOT NULL)
+         OR (event_type = 'PromptInjected' AND payload->'origin'->'reason'->>'kind' = 'cache_keep_alive')
+         OR event_type IN ('SessionStarted', 'SuccessorThreadSpawned')
+    ) ranked
+   WHERE event_type <> 'ContextCaptured'
+      OR nullif(payload->>'api_call_id', '') IS NULL
+      OR frame_rank = 1
+) t
+ORDER BY t.seq;
 """
 
 

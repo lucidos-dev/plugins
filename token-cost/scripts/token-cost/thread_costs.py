@@ -17,7 +17,7 @@ cache write with no lifetime evidence prices at the base write rate, and its
 calls are counted per thread and producer in `ttl_unknown`.
 It first migrates 0.4.x prices with migrate_prices.py.
 """
-import os, sys, json, re, subprocess, datetime, pathlib
+import os, sys, json, re, subprocess, datetime, pathlib, hashlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import migrate_prices
 from cache_usage import write_sql, write_cost
@@ -39,7 +39,8 @@ def local_tz():
     except OSError: pass
     return os.environ.get('TZ') or 'UTC'
 def psql(sql):
-    r=subprocess.run(["psql",os.environ["LUCIDOS_DATABASE_URL"],"-A","-t","-c",sql],capture_output=True,text=True)
+    # On stdin, not argv: seed rows after a long gap could pass ARG_MAX.
+    r=subprocess.run(["psql",os.environ["LUCIDOS_DATABASE_URL"],"-X","-A","-t","-v","ON_ERROR_STOP=1","-f","-"],input=sql,capture_output=True,text=True)
     if r.returncode: raise SystemExit(r.stderr)
     return r.stdout
 TZ=local_tz()
@@ -58,11 +59,36 @@ CUTS=sorted({(lg['threshold_tokens'],lg.get('inclusive') is True) for cards in P
              for lg in [c.get('long')] if isinstance(lg,dict) and isinstance(lg.get('threshold_tokens'),(int,float))},
             key=lambda x:(x[0],not x[1]))
 BAND='+'.join(f"(CASE WHEN i{'>=' if inc else '>'}{int(t)} THEN 1 ELSE 0 END)" for t,inc in CUTS) or '0'
-sql=f"""SELECT coalesce(json_agg(t),'[]') FROM (
+# Incremental (2026-12-05): the full recompute over every ContextCaptured row
+# outgrew the 300 s trigger ceiling. The grouped rows, the cursor and each
+# (thread, session) partition's last usage live in a state file under
+# .lucidos/tmp/; a run reads only the calls after the cursor and merges them.
+# The frame dedupe stays exact across the cursor: each partition's last usage
+# before it is fed back in as a seed row, so LAG sees the same predecessor a
+# full recompute would. A changed query, cut set or timezone (the signature),
+# a missing or unreadable state, a cursor ahead of the database, or
+# THREAD_COST_REBUILD=1 rebuilds from scratch.
+STATE_VERSION=1
+STATE=pathlib.Path(WS)/'.lucidos'/'tmp'/'thread-cost-snapshot'/'state.json'
+KEYS=('tid','dy','mdl','producer','sess','band','tier','unknown_ttl')
+SUMS=('calls','i','cr','cw','o','cache_write_known','cache_write_1h','cache_write_12h')
+def lit(v): return 'NULL' if v is None else "'"+str(v).replace("'","''")+"'"
+RANGE="event_type='ContextCaptured' AND payload->'usage' IS NOT NULL AND sequence>{lo} AND sequence<={hi}"
+def base_cte(lo,hi,seeds=()):
+    seed=''
+    if seeds:
+        # VALUES columns are column1.. in Postgres and sqlite alike.
+        vals=','.join(f"({lit(t)}::uuid,{lit(k)},{lit(u if isinstance(u,str) else json.dumps(u,separators=(',',':')))}::jsonb)" for t,k,u in seeds)
+        seed=f" UNION ALL SELECT column1, column2, 0, NULL, NULL, column3, 1 FROM (VALUES {vals}) v"
+    return (f"base AS (SELECT thread_id, CAST(payload->>'session' AS TEXT) AS skey, sequence, created, payload, "
+            f"payload->'usage' AS u, 0 AS seed FROM events WHERE {RANGE.format(lo=lo,hi=hi)}{seed})")
+def rows_sql(lo,hi,seeds=()):
+    return f"""WITH {base_cte(lo,hi,seeds)}
+SELECT coalesce(json_agg(t),'[]') FROM (
 SELECT thread_id::text AS tid, dy, mdl, producer, sess, count(*) AS calls,
  sum(i) AS i, sum(cr) AS cr, sum(cw) AS cw, sum(o) AS o, band, tier, unknown_ttl,
  sum(wk) AS cache_write_known, sum(wh) AS cache_write_1h, sum(wt) AS cache_write_12h
-FROM (SELECT *, {BAND} AS band, wk < cw AS unknown_ttl FROM (SELECT thread_id, ((created AT TIME ZONE '{TZ}')::date)::text AS dy,
+FROM (SELECT *, {BAND} AS band, wk < cw AS unknown_ttl FROM (SELECT thread_id, seed, ((created AT TIME ZONE '{TZ}')::date)::text AS dy,
   lower(coalesce(nullif(payload->>'served_model',''), payload->>'model')) AS mdl, payload->>'producer' AS producer,
   coalesce((payload->>'session')::int, 0) AS sess,
   (payload->'usage'->>'input_tokens')::bigint AS i,
@@ -71,13 +97,51 @@ FROM (SELECT *, {BAND} AS band, wk < cw AS unknown_ttl FROM (SELECT thread_id, (
   (payload->'usage'->>'output_tokens')::bigint AS o,
   coalesce(payload->'usage'->>'service_tier', '') AS tier,
   {', '.join(expr + ' AS ' + alias for expr, alias in zip(write_sql().values(), ('wk', 'wh', 'wt')))},
-  ((payload->'usage') IS NOT DISTINCT FROM LAG(payload->'usage') OVER (PARTITION BY thread_id, payload->>'session' ORDER BY sequence)
+  (u IS NOT DISTINCT FROM LAG(u) OVER (PARTITION BY thread_id, skey ORDER BY sequence)
     AND payload->>'producer'='claude_code') AS dup
- FROM events WHERE event_type='ContextCaptured' AND payload->'usage' IS NOT NULL) s0) s
-WHERE NOT dup GROUP BY 1,2,3,4,5,band,tier,unknown_ttl) t"""
-max_seq=int(psql("SELECT coalesce(max(sequence),0) FROM events WHERE event_type='ContextCaptured'").strip())
-sql=sql.replace("WHERE event_type='ContextCaptured' AND",f"WHERE event_type='ContextCaptured' AND sequence<={max_seq} AND")
-rows=json.loads(psql(sql))
+ FROM base) s0) s
+WHERE NOT dup AND seed=0 GROUP BY 1,2,3,4,5,band,tier,unknown_ttl) t"""
+def tails_sql(lo,hi):
+    # Each partition's last call in the range: the next run's dedupe seed, and
+    # (max over a thread's partitions) the thread's last call time.
+    return (f"WITH {base_cte(lo,hi)} SELECT coalesce(json_agg(u),'[]') FROM (SELECT thread_id::text AS tid, skey, u AS usage, created "
+            f"FROM (SELECT thread_id, skey, u, created, ROW_NUMBER() OVER (PARTITION BY thread_id, skey ORDER BY sequence DESC) AS rn "
+            f"FROM base WHERE seed=0) x WHERE rn=1) u")
+SIG=hashlib.sha256(f"{STATE_VERSION}|{TZ}|{rows_sql('{lo}','{hi}')}|{tails_sql('{lo}','{hi}')}".encode()).hexdigest()
+# A transaction can commit a lower sequence after a higher one is visible; a
+# call it carries would fall behind the cursor for good. Stop a minute short.
+max_seq=int(psql("SELECT coalesce(max(sequence),0) FROM (SELECT sequence FROM events WHERE event_type='ContextCaptured' "
+                 "AND created < now() - interval '1 minute' ORDER BY created DESC LIMIT 1000) x").strip())
+state=None
+try: state=json.loads(STATE.read_text())
+except (OSError,ValueError): pass
+why=('THREAD_COST_REBUILD set' if os.environ.get('THREAD_COST_REBUILD') else
+     'no state' if not isinstance(state,dict) else
+     'state version changed' if state.get('version')!=STATE_VERSION else
+     'query, cuts or timezone changed' if state.get('sig')!=SIG else
+     'cursor ahead of the database' if state.get('cursor',0)>max_seq else None)
+if why:
+    print('rebuild:',why); lo=0; acc={}; tails={}
+else:
+    lo=state['cursor']; tails=state['tails']
+    acc={json.dumps([r[k] for k in KEYS]):r for r in state['rows']}
+if max_seq>lo:
+    seeds=()
+    if tails:
+        parts=json.loads(psql(f"SELECT coalesce(json_agg(p),'[]') FROM (SELECT DISTINCT thread_id::text AS tid, "
+                              f"CAST(payload->>'session' AS TEXT) AS skey FROM events WHERE {RANGE.format(lo=lo,hi=max_seq)}) p"))
+        seeds=[(p['tid'],p['skey'],tails[k]['usage']) for p in parts for k in [json.dumps([p['tid'],p['skey']])] if k in tails]
+    for r in json.loads(psql(rows_sql(lo,max_seq,seeds))):
+        k=json.dumps([r.get(x) for x in KEYS]); a=acc.get(k)
+        if a is None: acc[k]={**{x:r.get(x) for x in KEYS},**{x:r.get(x) or 0 for x in SUMS}}
+        else:
+            for x in SUMS: a[x]+=r.get(x) or 0
+    for t in json.loads(psql(tails_sql(lo,max_seq))):
+        tails[json.dumps([t['tid'],t['skey']])]={'usage':t['usage'],'created':t['created']}
+else:
+    max_seq=lo
+print('calls read after cursor',lo,'up to',max_seq)
+rows=list(acc.values())
 def key(m):
     m=re.sub(r'@[^\[]*','',m); m=m.replace('[1m]','')
     if m in P: return m
@@ -155,7 +219,10 @@ print('TODAY'); [print(f"{x['today_usd']:>8.2f} {x['title'][:60]} {x['thread_id'
 bands=[(1000,1e9),(100,1000),(10,100),(1,10),(0,1)]
 for a,b in bands: s=[x for x in lst if a<=x['cost_usd']<b]; print(a,b,len(s),round(sum(x['cost_usd'] for x in s),2))
 
-lastts=json.loads(psql(f"SELECT coalesce(json_object_agg(t,l),'{{}}') FROM (SELECT thread_id::text t, max(created) l FROM events WHERE event_type='ContextCaptured' AND sequence<={max_seq} AND thread_id IS NOT NULL GROUP BY 1) x"))
+lastts={}
+for k,v in tails.items():
+    tid=json.loads(k)[0]
+    if tid and (tid not in lastts or str(v['created'])>str(lastts[tid])): lastts[tid]=v['created']
 def slim(x):
     r={'id':x['thread_id'],'title':x['title'] or 'Untitled','all':x['cost_usd'],'today':x['today_usd'],'calls':x['calls'],'models':x['models'],'last':lastts.get(x['thread_id'])}
     # Calls no card prices: in `calls`, kept out of `all` and `today`.
@@ -216,3 +283,8 @@ head={**out,'closed':sorted(closed),'rest':{tid:row for tid,row in rest.items() 
 write('artifacts/token-cost/threads-cost-head.json',head)
 write('artifacts/token-cost/threads-cost.json',out)
 print('wrote snapshot, cursor',max_seq,'head rest rows',len(head['rest']),'of',len(rest))
+# Saved only after both files are written, so a failed write re-reads the delta.
+STATE.parent.mkdir(parents=True,exist_ok=True)
+tmp=STATE.with_suffix('.tmp')
+tmp.write_text(json.dumps({'version':STATE_VERSION,'sig':SIG,'cursor':max_seq,'rows':rows,'tails':tails},separators=(',',':')))
+tmp.replace(STATE)

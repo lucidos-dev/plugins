@@ -1,13 +1,13 @@
 id = "token-cost"
-version = "0.8.2"
+version = "0.8.3"
 name = "Token Cost"
 description = "Live token usage and cost by billing provider, model, type and thread. See Cost by trigger, compare cache spend and savings, and pin the Thread cost widget."
 source = "https://github.com/lucidos-dev/plugins/tree/main/token-cost"
 engine = ">=0.58.0"
 categories = ["developer-tools", "data"]
 icon = "media/icon.svg"
-setup_revision = 3
-setup_reason = "Update the rollup trigger to use the detached launcher so slow runs can finish."
+setup_revision = 4
+setup_reason = "Update the Thread cost snapshot trigger to use the detached launcher so rebuilds can finish."
 
 setup = """
 This plugin needs five things wired up: a schedule for its rollup script, the
@@ -78,10 +78,13 @@ sees the result in this thread.
    yet" until the first run.
 7. Offer an hourly refresh for that snapshot, so the widget's thread titles
    and totals stay current. Ten past the hour (`0 10 * * * *`) is a good
-   default, five minutes after the rollup. If the user wants it, create a
+   default, five minutes after the rollup. If the user wants it, set up a
    **script** trigger with `app_id = "thread-cost"` running
-   `scripts/token-cost/thread_costs.py`, with `go_to_review` off. It prints
-   one summary line and notifies nothing.
+   `scripts/token-cost/thread_costs_detached.py`, with `go_to_review` off.
+   Update the existing snapshot trigger in place and keep its schedule unless
+   the user changes it. The launcher lets full rebuilds finish beyond the
+   trigger's 300-second limit. Its status and log are under
+   `.lucidos/tmp/thread-cost-snapshot/runner/`.
 8. **Prices.** Tell the user that keeping prices current is Lucidos's job, not
    this plugin's: **Keep prices current** in Settings > Intelligence checks
    the providers' own pages on a schedule and writes any change to the

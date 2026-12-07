@@ -53,38 +53,47 @@ ROWS = [
 # as they are; only the casts and the time-zone day need rewriting.
 FAKE_PSQL = f"#!{sys.executable} -I\n" + r'''
 import json, os, re, sqlite3, sys
-sql = sys.argv[-1]
+sql = sys.stdin.read() if "-f" in sys.argv else sys.argv[-1]
 events = sys.argv[0] + ".events"
-if "max(sequence)" in sql: print("100")
-elif "json_agg(t)" in sql and os.path.exists(events):
-    q = sql.replace("SELECT coalesce(json_agg(t),'[]') FROM (", "SELECT * FROM (", 1)
+def load():
+    return json.load(open(events))
+if "max(sequence)" in sql:
+    cap = os.environ.get("FAKE_MAX_SEQ")
+    print(cap if cap else (max(e["seq"] for e in load()) if os.path.exists(events) else "100"))
+elif any(f"json_agg({a})" in sql for a in "tup") and os.path.exists(events):
+    alias = next(a for a in "tup" if f"json_agg({a})" in sql)
+    q = sql.replace(f"SELECT coalesce(json_agg({alias}),'[]') FROM (", "SELECT * FROM (", 1)
     q = re.sub(r"\(\(created AT TIME ZONE '[^']*'\)::date\)::text", "date(created)", q)
-    q = re.sub(r"::(bigint|int|text|date)\b", "", q)
+    q = re.sub(r"::(bigint|int|text|date|uuid|jsonb)\b", "", q)
     db = sqlite3.connect(":memory:")
     db.execute("CREATE TABLE events (sequence INTEGER, thread_id TEXT, created TEXT, event_type TEXT, payload TEXT)")
     db.executemany("INSERT INTO events VALUES (?, ?, ?, 'ContextCaptured', ?)",
-                   [(e["seq"], e["tid"], e["created"], json.dumps(e["payload"])) for e in json.load(open(events))])
+                   [(e["seq"], e["tid"], e["created"], json.dumps(e["payload"])) for e in load()])
     cur = db.execute(q)
     names = [d[0] for d in cur.description]
     rows = [dict(zip(names, r)) for r in cur]
-    open(sys.argv[0] + ".count", "w").write(str(len(rows)))
+    if alias == "t":
+        open(sys.argv[0] + ".count", "w").write(str(len(rows)))
     print(json.dumps(rows))
 elif "json_agg(t)" in sql: print(open(sys.argv[0] + ".rows").read())
+elif "json_agg(" in sql: print("[]")
 elif "parent_thread_id IS NOT NULL" in sql: print("")
 elif "thread_summaries" in sql: print('{"t1": "Thread one", "t2": "Thread two"}')
 else: print("{}")
 '''
 
 
-def snapshot(with_legacy, rows=ROWS, events=None, table=None):
-    root = pathlib.Path(tempfile.mkdtemp(prefix="tc-snapshot-"))
-    (root / "data" / "artifacts" / "token-cost").mkdir(parents=True)
-    (root / ".lucidos" / "tmp").mkdir(parents=True)
+def snapshot(with_legacy, rows=ROWS, events=None, table=None, root=None, max_seq=None, extra_env=None):
+    fresh = root is None
+    root = root or pathlib.Path(tempfile.mkdtemp(prefix="tc-snapshot-"))
+    if fresh:
+        (root / "data" / "artifacts" / "token-cost").mkdir(parents=True)
+        (root / ".lucidos" / "tmp").mkdir(parents=True)
     if with_legacy:
         (root / "data" / "artifacts" / "token-cost" / "pricing.json").write_text(
             (FIX / "legacy-pricing-0.4.json").read_text())
     bin_dir = root / "bin"
-    bin_dir.mkdir()
+    bin_dir.mkdir(exist_ok=True)
     (bin_dir / "lucidos").write_text(f'#!/bin/sh\nexec "{sys.executable}" -I "{HERE / "fake_lucidos.py"}" "$@"\n')
     (bin_dir / "psql").write_text(FAKE_PSQL)
     (bin_dir / "psql.rows").write_text(json.dumps(rows))
@@ -95,6 +104,11 @@ def snapshot(with_legacy, rows=ROWS, events=None, table=None):
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "LUCIDOS_WORKSPACE": str(root),
            "LUCIDOS_DATABASE_URL": "postgres://fake", "FAKE_SHIPPED": str(FIX / "shipped-prices.json")}
     env.pop("TOKEN_COST_PRICE_TABLE", None)
+    env.pop("FAKE_MAX_SEQ", None)
+    env.pop("THREAD_COST_REBUILD", None)
+    if max_seq is not None:
+        env["FAKE_MAX_SEQ"] = str(max_seq)
+    env.update(extra_env or {})
     if table is not None:
         table_file = root / "table.json"
         table_file.write_text(json.dumps(table))
@@ -106,6 +120,7 @@ def snapshot(with_legacy, rows=ROWS, events=None, table=None):
     p.head = json.loads((root / "data" / "artifacts" / "token-cost" / "threads-cost-head.json").read_text())
     count = bin_dir / "psql.count"
     p.rows = int(count.read_text()) if count.exists() else None
+    p.root = root
     return p, out
 
 
@@ -239,6 +254,35 @@ models = thread(out, "t1")["models"]
 check("7 under model-a's 272k cut, 256k prompts price standard", models["model-a"]["all"], round((6000 + 250000) / 1e6, 4))
 check("7 over model-b's 200k cut, the same prompt prices long", models["model-b"]["all"], 2.5)
 check("7 an inclusive cut prices a prompt of exactly the cut long", models["model-c"]["all"], 2.0)
+
+# 8. Incremental runs: a run reads only the calls after the stored cursor and
+# merges them, and the result equals one full recompute. The dedupe holds
+# across the cursor: a re-delivered frame split from its original by the
+# cursor is still dropped, and a successor session's opening call is kept.
+inc_events = [ev(1, "t1", 1), ev(2, "t1", 1), ev(3, "t1", 1),   # cut after 2: seq 3 repeats seq 2
+              ev(4, "t1", 2), ev(5, "t2", None),
+              {**ev(6, "t1", 1), "payload": {**ev(6, "t1", 1)["payload"], "usage": {**U, "output_tokens": 5}}},
+              ev(7, "t1", 1)]                                     # a new frame, then a different one
+_, whole = snapshot(False, events=inc_events)
+p1, first = snapshot(False, events=inc_events, max_seq=2)
+check("8 first run stops at the cursor", first["last_sequence"], 2)
+p2, second = snapshot(False, events=inc_events, root=p1.root)
+check("8 second run succeeds", p2.returncode, 0)
+check("8 second run reads only after the cursor", "calls read after cursor 2 up to 7" in p2.stdout, True)
+check("8 second run is not a rebuild", "rebuild:" in p2.stdout, False)
+for tid in ("t1", "t2"):
+    a, b = thread(second, tid), thread(whole, tid)
+    check(f"8 {tid} matches the full recompute", (a["all"], a["calls"], a.get("sessions")), (b["all"], b["calls"], b.get("sessions")))
+# t1 keeps seq 1, 4, 6 and 7: seq 2 repeats seq 1, and seq 3 repeats seq 2
+# from across the cursor.
+check("8 the frame repeated across the cursor is dropped", thread(second, "t1")["calls"], 4)
+check("8 totals match", second["total_all"], whole["total_all"])
+p3, third = snapshot(False, events=inc_events, root=p1.root)
+check("8 a run with nothing new keeps the totals", (third["total_all"], third["last_sequence"]), (whole["total_all"], 7))
+p4, fourth = snapshot(False, events=inc_events, root=p1.root, extra_env={"THREAD_COST_REBUILD": "1"})
+check("8 THREAD_COST_REBUILD rebuilds to the same result", ("rebuild:" in p4.stdout, fourth["total_all"]), (True, whole["total_all"]))
+p5, fifth = snapshot(False, events=inc_events, root=p1.root, max_seq=3)
+check("8 a cursor ahead of the database rebuilds", ("cursor ahead" in p5.stdout, fifth["last_sequence"]), (True, 3))
 
 print(f"{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

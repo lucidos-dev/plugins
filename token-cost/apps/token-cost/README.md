@@ -3,6 +3,10 @@
 Real-time token usage and running cost for every model call a Lucidos workspace
 makes: chat turns, trigger fires, and coding-agent sessions alike.
 
+## Changelog
+
+- **0.8.3** Fix cache rollup performance at PostgreSQL's default work memory, make the Thread cost snapshot incremental, and run it through a detached launcher so rebuilds can finish beyond the 300-second trigger limit.
+
 ## What it shows
 
 - **Spend** over the range you pick: presets from today to all time (week,

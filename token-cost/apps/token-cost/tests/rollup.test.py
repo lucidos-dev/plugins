@@ -401,16 +401,16 @@ check("the thread file carries the same cursor", written[1]["last_sequence"], 42
 check("the handoff file carries the window, the fields and the thread titles",
       (written[2].get("window"), written[2].get("fields") == list(rollup.THREAD_FIELDS), "threads" in written[2]),
       (rollup.HANDOFF_WINDOW, True, True))
+handoff_calls = [q for q in asked if "parent_tool_use_id" in q and "json_agg(" in q]
 check("the handoff reads stop at the cursor too",
-      [q for q in asked if "parent_tool_use_id" in q and "ORDER BY t.seq" in q] != []
-      and all("sequence <= 4242" in q for q in asked if "parent_tool_use_id" in q and "ORDER BY t.seq" in q), True)
+      bool(handoff_calls) and all("sequence <= 4242" in q for q in handoff_calls), True)
 idle_ws = pathlib.Path(tempfile.mkdtemp())
 asked_idle, written_idle = run_main("0|", idle_ws, cache_head="77")
 check("a rollup without new calls still rebuilds cache evidence", len(written_idle), 1)
 check("old snapshots gain a versioned cache file without a rebuild", written_idle[0].get("version"), rollup.CACHE_VERSION)
 streamed = [q for q in asked_idle if q.startswith("SELECT json_build_array(t.id,")]
 check("the cache events stream, one row per line, in sequence order",
-      len(streamed) == 1 and "ORDER BY sequence" in streamed[0] and "json_agg" not in streamed[0], True)
+      len(streamed) == 1 and "ORDER BY t.seq" in streamed[0] and "json_agg" not in streamed[0], True)
 check("their long-context cut is filled in", rollup.LONG_CUT_MARK in streamed[0], False)
 check("keep-alive statuses are read first, whole", rollup.CACHE_STATUS_SQL in asked_idle, True)
 # The engine writes the file the rollup asked for; stand it in place.
