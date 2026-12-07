@@ -837,10 +837,10 @@ console.log('\n36. the type hierarchy');
 ok(tc.typeParent('auxiliary:memory') === 'auxiliary' && tc.typeParent('auxiliary') === 'auxiliary', 'every auxiliary id sits under auxiliary');
 ok(tc.typeParent('cache_keep_alive') === 'auxiliary', 'a keep-alive ping sits under auxiliary');
 ok(tc.typeParent('unknown') === 'auxiliary' && tc.typeParent('mystery') === 'auxiliary', 'so does any producer with no type');
-ok(['main_llm', 'claude_code', 'codex', 'jev_browser'].every((p) => tc.typeParent(p) === p), 'a typed producer is its own row');
-ok(tc.producerMatches('auxiliary:*', 'cache_keep_alive') && tc.producerMatches('auxiliary:*', 'mystery') && !tc.producerMatches('auxiliary:*', 'claude_code'),
+ok(['main_llm', 'claude_code', 'codex', 'pi', 'jev_browser'].every((p) => tc.typeParent(p) === p), 'a typed producer is its own row');
+ok(tc.producerMatches('auxiliary:*', 'cache_keep_alive') && tc.producerMatches('auxiliary:*', 'mystery') && !tc.producerMatches('auxiliary:*', 'claude_code') && !tc.producerMatches('auxiliary:*', 'pi'),
    'Auxiliary (all) matches the whole family');
-ok(tc.dimLabel('type', 'claude_code') === 'Claude Code' && tc.dimLabel('type', 'auxiliary') === 'Auxiliary', 'a top row is labelled by its family');
+ok(tc.dimLabel('type', 'claude_code') === 'Claude Code' && tc.dimLabel('type', 'pi') === 'Pi' && tc.dimLabel('type', 'auxiliary') === 'Auxiliary', 'a top row is labelled by its family');
 ok(tc.dimLabel('subtype', 'cache_keep_alive') === 'Cache keep-alive' && tc.dimLabel('subtype', 'auxiliary:title') === 'Title', 'a sub-type by its own label');
 ok(tc.dimLabel('subtype', 'auxiliary') === 'Auxiliary (unspecified)', 'a call with no purpose says it is an unspecified auxiliary call');
 ok(!tc.dims.some((d) => d.id === 'producer'), 'there is no separate Producer chip');

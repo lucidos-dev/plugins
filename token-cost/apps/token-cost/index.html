@@ -904,6 +904,7 @@
           'main_llm:other': 'Other origin',
           claude_code: 'Claude Code',
           codex: 'Codex',
+          pi: 'Pi',
           jev_browser: 'Jev Browser',
           cache_keep_alive: 'Cache keep-alive',
           // The engine's auxiliary calls, one id per purpose (`auxiliary:<purpose>`).
@@ -1691,7 +1692,7 @@
        *  Everything else, whatever carries no type, is under `auxiliary`: the
        *  auxiliary purposes, cache keep-alive pings, and any producer this list
        *  does not know. */
-      const TYPED_PRODUCERS = new Set(['main_llm', 'claude_code', 'codex', 'jev_browser']);
+      const TYPED_PRODUCERS = new Set(['main_llm', 'claude_code', 'codex', 'pi', 'jev_browser']);
       function typeParent(producer) {
         if (producer.startsWith(AGENT_PREFIX)) return AGENT;
         return TYPED_PRODUCERS.has(producer) ? producer : 'auxiliary';

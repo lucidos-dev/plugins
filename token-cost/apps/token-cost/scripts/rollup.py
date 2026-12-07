@@ -1274,7 +1274,7 @@ SELECT coalesce(json_agg(row_to_json(t) ORDER BY t.seq), '[]'::json) FROM (
   FROM events c
   WHERE c.event_type = 'ContextCaptured'
     AND c.payload->'usage' IS NOT NULL
-    AND c.payload->>'producer' IN ('claude_code', 'codex')
+    AND c.payload->>'producer' IN ('claude_code', 'codex', 'pi')
     AND c.payload->>'parent_tool_use_id' IS NULL
     AND c.sequence <= %(max_seq)s
     AND c.thread_id IN """
@@ -1294,7 +1294,7 @@ FROM events
 WHERE sequence > %(since)s AND sequence <= %(max_seq)s
   AND event_type = 'ContextCaptured' AND thread_id IS NOT NULL
   AND payload->'usage' IS NOT NULL
-  AND payload->>'producer' IN ('claude_code', 'codex')
+  AND payload->>'producer' IN ('claude_code', 'codex', 'pi')
   AND payload->>'parent_tool_use_id' IS NULL;
 """
 
