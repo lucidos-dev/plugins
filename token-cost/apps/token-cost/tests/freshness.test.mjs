@@ -104,7 +104,7 @@ const harness = src + `
   setDaily(d){ daily = d; }, setPricing(p){ pricing = p; },
   get daily(){ return daily; },
   get metaText(){ return document.getElementById('meta').textContent; },
-  resetLive(){ live=[]; seenSeq=new Set(); liveRevision++; }, setSseOpenedAt(t){ sseOpenedAt=t; }, resetHealth(){ streamMissed=0; lastCatchUpFailed=false; lastCatchUpError=null; lastCatchUpAt=0; }, catchUp, loadModelLabels, get modelLabelsUnavailable(){return modelLabelsUnavailable;}, get lastCatchUpFailed(){return lastCatchUpFailed;}, get streamMissed(){return streamMissed;}, isStale, get feedRows(){ return document.getElementById('feed').children.map(c=>c.dataset.at); }, renderFeed,
+  resetLive(){ live=[]; seenSeq=new Set(); liveRevision++; }, setSseOpenedAt(t){ sseOpenedAt=t; }, resetHealth(){ streamMissed=0; lastCatchUpFailed=false; lastCatchUpError=null; lastCatchUpAt=0; }, catchUp, loadModelLabels, get modelLabelsUnavailable(){return modelLabelsUnavailable;}, get lastCatchUpFailed(){return lastCatchUpFailed;}, get streamMissed(){return streamMissed;}, isStale,
 };
 `;
 new Function(harness)();

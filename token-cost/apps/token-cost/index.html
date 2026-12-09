@@ -13,11 +13,51 @@
       html { scrollbar-gutter: stable; }
       body { margin: 0; padding: var(--space-xl); }
       .wrap { max-width: 68rem; margin: 0 auto; }
-      .cache-row { padding: var(--space-md); border-bottom: 1px solid var(--border-color); }
-      .cache-label { overflow-wrap: anywhere; color: var(--text-muted); font-size: var(--font-size-xs); }
-      .cache-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: var(--space-sm); margin: var(--space-sm) 0 0; }
-      .cache-values dt { color: var(--text-muted); font-size: var(--font-size-xs); }
-      .cache-values dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+      .eff-card {
+        background: var(--bg-secondary); border: 1px solid var(--border-color);
+        border-radius: var(--radius-lg); padding: var(--space-lg) var(--space-xl);
+        box-shadow: var(--shadow-sm);
+      }
+      .eff-top {
+        display: flex; align-items: flex-end; justify-content: space-between;
+        gap: var(--space-lg); flex-wrap: wrap;
+      }
+      .eff-main { flex: 1 1 16rem; min-width: 0; }
+      .eff-head {
+        display: flex; align-items: center; gap: var(--space-sm); flex-wrap: wrap;
+        margin-bottom: var(--space-xs);
+      }
+      .eff-label {
+        text-transform: uppercase; letter-spacing: 0.06em;
+        color: var(--text-muted); font-size: var(--font-size-2xs);
+      }
+      .eff-verdict {
+        display: flex; align-items: baseline; gap: var(--space-sm); flex-wrap: wrap;
+      }
+      .eff-net {
+        font-size: var(--font-size-xl, 1.5rem); font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums; line-height: 1.15; color: var(--text-primary);
+      }
+      .eff-net.pos { color: var(--accent-green); }
+      .eff-net.neg { color: var(--accent-red); }
+      .eff-sub { color: var(--text-muted); font-size: var(--font-size-xs); margin-top: var(--space-2xs); }
+      .eff-stats {
+        display: flex; gap: var(--space-xl); flex-wrap: wrap;
+      }
+      .eff-stat { min-width: 8.5rem; }
+      .eff-stat-v {
+        font-family: var(--font-mono); font-size: var(--font-size-lg, 1.125rem);
+        font-variant-numeric: tabular-nums; color: var(--text-primary);
+      }
+      .eff-stat-l { color: var(--text-muted); font-size: var(--font-size-xs); margin-top: var(--space-2xs); }
+      .eff-stat-sub { color: var(--text-secondary); font-size: var(--font-size-xs); margin-top: var(--space-2xs); }
+      .eff-warn { color: var(--accent-yellow); }
+      .eff-foot {
+        margin-top: var(--space-md); padding-top: var(--space-sm);
+        border-top: 1px solid var(--border-color);
+        color: var(--text-muted); font-size: var(--font-size-xs);
+        display: flex; justify-content: space-between; gap: var(--space-md); flex-wrap: wrap;
+      }
 
       /* The header is a title block on the left and a control cluster on the
          right. `align-items: baseline` used to sit the buttons on the TITLE's
@@ -431,8 +471,6 @@
       table.an-table td.an-barc { width: 9rem; min-width: 9rem; text-align: left; }
       .an-bar { display: inline-block; height: 0.5rem; border-radius: 2px; background: var(--accent); vertical-align: middle; }
       tr.an-row.deep .an-bar { opacity: 0.6; }
-      .tg-spark { display: block; width: 6rem; height: 1.25rem; }
-      .tg-spark polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
       /* The thread open in Lucidos right now, and the row that holds it. */
       tr.an-row.here td { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text-primary); }
       tr.an-row.here td:first-child { box-shadow: inset 0.1875rem 0 0 var(--accent); }
@@ -442,25 +480,6 @@
       .split { display: inline-flex; width: 7rem; height: 0.5rem; border-radius: 2px; overflow: hidden; vertical-align: middle; background: var(--bg-tertiary); }
       .split span { height: 100%; }
       tr.an-more td { color: var(--text-muted); font-style: italic; cursor: pointer; }
-
-      details.live-block > summary { list-style: none; cursor: pointer; }
-      details.live-block > summary::-webkit-details-marker { display: none; }
-      details.live-block > summary h2::before { content: '▸ '; color: var(--text-muted); }
-      details.live-block[open] > summary h2::before { content: '▾ '; }
-
-      .feed { max-height: 16rem; overflow-y: auto; }
-      .feed-row {
-        display: flex; gap: var(--space-md); align-items: baseline;
-        padding: var(--space-sm) 0; border-bottom: 1px solid var(--border-color);
-        font-size: var(--font-size-xs);
-      }
-      .feed-row:last-child { border-bottom: none; }
-      .feed-time { color: var(--text-muted); font-family: var(--font-mono); flex: none; width: 4.5rem; }
-      .feed-model { color: var(--text-secondary); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .feed-tok { color: var(--text-muted); font-family: var(--font-mono); flex: none; }
-      .feed-cost { color: var(--text-primary); font-family: var(--font-mono); flex: none; width: 5rem; text-align: right; }
-      .feed-row.fresh-row { animation: slidein var(--duration-normal) ease-out; }
-      @keyframes slidein { from { opacity: 0; transform: translateY(-0.25rem); } to { opacity: 1; transform: none; } }
 
       /* Settings */
       table.price-table { table-layout: auto; }
@@ -693,84 +712,13 @@
         </div>
       </section>
 
-      <!-- What each trigger's fires cost. Folded, and triggers.json and the
-           per-thread rollup are only read once it is opened. -->
-      <details class="block live-block" id="trigger-block">
-        <summary><h2 class="sec">Cost by trigger</h2></summary>
-        <p class="sec-note">Fire counts and script spend refresh with the rollup. Costs include the fire’s thread, its sub-threads and script calls attributed by Lucidos. Costs exclude unpriced calls and any provider calls Lucidos did not record. The range and type filter apply to the cost breakdown. Today, 7 days and 30 days always use those calendar windows.</p>
-        <p class="sec-note dirty-dot" id="tg-note" hidden></p>
-        <div class="card">
-          <div class="an-scroll">
-            <table class="an-table">
-              <thead>
-                <tr>
-                  <th>Trigger</th><th>Fires</th><th>Cost</th><th>Today</th><th>7 days</th><th>30 days</th>
-                  <th data-tooltip-title="Average per fire" data-tooltip="Cost over the range divided by the fires in it.">Avg / fire</th>
-                  <th>Model mix</th>
-                  <th data-tooltip-title="Last 30 days" data-tooltip="Daily cost over the last 30 days, oldest on the left.">Daily, 30 days</th>
-                </tr>
-              </thead>
-              <tbody id="tg-body"></tbody>
-            </table>
-          </div>
+      <!-- Keep-alive net verdict and session rewrite summary over the selected range. -->
+      <section class="block" id="efficiency-block" aria-labelledby="eff-title">
+        <h2 class="sec" id="eff-title">Cache efficiency</h2>
+        <div class="eff-card" id="eff-body">
+          <div class="eff-sub">Loading cache evidence…</div>
         </div>
-      </details>
-
-      <details class="block live-block" id="cache-block">
-        <summary><h2 class="sec">Cache and keep-alive</h2></summary>
-        <p class="sec-note">Uses the range, type filter and Group by chips above. Rows always include the day and model. Cache evidence updates with the hourly rollup.</p>
-        <p class="sec-note" id="cache-note" role="status"></p>
-        <section aria-labelledby="cache-keep-title">
-          <h3 class="sec" id="cache-keep-title">Keep-alive cost vs savings</h3>
-          <p class="sec-note">Ping spend includes cache reads, writes, fresh input and output. Avoided rewrite spend needs an ended run the engine confirmed: its wake read the warm cache in the same session and model, and the session's last write had a known lifetime. It is the run's context written afresh at that lifetime. Runs that ended before context size tracking are labeled Pre-tracking. Pings are dated when billed; savings are dated when the wait ends.</p>
-          <div class="card" id="cache-keep"></div>
-        </section>
-        <section aria-labelledby="cache-spend-title">
-          <h3 class="sec" id="cache-spend-title">Cache write vs read spend</h3>
-          <p class="sec-note">Daily spend on cache writes, cache reads and uncached input, at each write's reported lifetime price. A write with no lifetime evidence is priced at the base write rate and counted. Output is excluded here.</p>
-          <div class="card" id="cache-spend"></div>
-        </section>
-        <section aria-labelledby="cache-cause-title">
-          <h3 class="sec" id="cache-cause-title">Cache rewrites by cause</h3>
-          <p class="sec-note">A rewrite is a call that wrote cache and read none, after its context had been cached before. It gets a cause only when one recorded handoff, model switch or evidenced TTL expiry explains it; missing or conflicting evidence counts as cause unknown. First writes of a new context and appends after a cache read are not rewrites, and are counted apart.</p>
-          <div class="card" id="cache-causes"></div>
-        </section>
-      </details>
-
-      <!-- Whether handing off paid. A handoff starts a successor session in
-           the same thread (a successor thread, before that existed). Folded,
-           and handoffs.json is only read once it is opened. -->
-      <details class="block live-block" id="handoff-block">
-        <summary><h2 class="sec">Handoffs</h2></summary>
-        <p class="sec-note">Per handoff checkpoint: what writing the handoff narrative cost (a warm handoff; a cold one starts from the engine's brief, so it costs nothing), and the cost per call over the last 20 calls before the handoff and the first 20 after it. Verdicts are the handoff estimate's: a "pays" verdict held when calls got cheaper.</p>
-        <p class="sec-note dirty-dot" id="ho-note" hidden></p>
-        <div class="card">
-          <div class="an-scroll">
-            <table class="an-table">
-              <thead>
-                <tr>
-                  <th>Checkpoint</th><th>Handoffs</th>
-                  <th data-tooltip-title="Narrative turn" data-tooltip="The turn that wrote the handoff narrative, on average over the warm handoffs.">Narrative</th>
-                  <th data-tooltip-title="Before" data-tooltip="Cost per call over the old session's last 20 calls before the handoff.">Per call before</th>
-                  <th data-tooltip-title="After" data-tooltip="Cost per call over the new session's first 20 calls.">Per call after</th>
-                  <th>Change</th>
-                  <th data-tooltip-title="Verdicts" data-tooltip="How often the handoff estimate's verdict at the checkpoint matched what happened: pays when calls got cheaper, does not pay when they did not.">Verdicts held</th>
-                </tr>
-              </thead>
-              <tbody id="ho-body"></tbody>
-            </table>
-          </div>
-        </div>
-      </details>
-
-      <!-- A curiosity, so it sits last and starts folded. -->
-      <details class="block live-block">
-        <summary><h2 class="sec">Live calls</h2></summary>
-        <p class="sec-note">Every model call in the workspace as it lands, streamed over SSE. Includes calls from other threads and agents running right now.</p>
-        <div class="card feed" id="feed">
-          <div class="empty-state">Waiting for the next model call…</div>
-        </div>
-      </details>
+      </section>
       </div><!-- /view-dashboard -->
 
       <div id="view-settings" style="display: none">
@@ -899,11 +847,12 @@
           main_llm: 'Lucidos Agent',
           // The agent's calls, one id per thread origin (`main_llm:<origin>`).
           // Bare `main_llm` is a call whose origin is unknown, see OWN_SUBTYPE_LABEL.
-          'main_llm:chat': 'Chat',
+          'main_llm:chat': 'Lucidos Agent',
           'main_llm:trigger': 'Trigger',
           'main_llm:other': 'Other origin',
           claude_code: 'Claude Code',
           codex: 'Codex',
+          copilot: 'Copilot',
           pi: 'Pi',
           jev_browser: 'Jev Browser',
           cache_keep_alive: 'Cache keep-alive',
@@ -1260,17 +1209,14 @@
        *  Two deliberate departures from Intl's defaults:
        *  - Always show cents, at every magnitude. The last two digits are what
        *    move as calls land, so dropping them above 1000 froze the number.
-       *  - Below one unit, widen to 3 and then 4 decimals. A per-call cost is
-       *    fractions of a cent, and at 2 decimals every row in the live feed
-       *    reads as zero. This overrides the currency's own digit count, so a
-       *    zero-decimal currency like JPY still resolves a single call. */
+       *  - Below 0.10, widen to 3 and then 4 decimals so small per-call costs
+       *    (e.g. $0.021) still resolve instead of rounding to zero. */
       function fmtMoney(n) {
         const code = displayCode();
         const v = toDisplay(n);
         // Thresholds are read in the DISPLAYED amount, so precision follows the
-        // magnitude on screen. In kroner a call is ~0.22, which at 2 decimals
-        // would round a busy feed to a column of identical numbers.
-        const digits = v >= 1 ? 2 : v >= 0.01 ? 3 : 4;
+        // magnitude on screen.
+        const digits = v >= 0.1 ? 2 : v >= 0.01 ? 3 : 4;
         try {
           return new Intl.NumberFormat(undefined, {
             style: 'currency', currency: code, currencyDisplay: 'narrowSymbol',
@@ -1692,7 +1638,7 @@
        *  Everything else, whatever carries no type, is under `auxiliary`: the
        *  auxiliary purposes, cache keep-alive pings, and any producer this list
        *  does not know. */
-      const TYPED_PRODUCERS = new Set(['main_llm', 'claude_code', 'codex', 'pi', 'jev_browser']);
+      const TYPED_PRODUCERS = new Set(['main_llm', 'claude_code', 'codex', 'copilot', 'pi', 'jev_browser']);
       function typeParent(producer) {
         if (producer.startsWith(AGENT_PREFIX)) return AGENT;
         return TYPED_PRODUCERS.has(producer) ? producer : 'auxiliary';
@@ -1931,9 +1877,7 @@
         document.getElementById('s-cache').textContent = cachePct.toFixed(1) + '%';
 
         renderAnalysis(days, pf);
-        renderTriggers(days, pf);
-        renderHandoffs(days);
-        renderCacheStats(days, pf);
+        renderEfficiency(days, pf);
 
         // ONE fact, not a chain. This line used to join four dot-separated
         // bits (days on record, rollup age, calls since the rollup, rates
@@ -1950,7 +1894,6 @@
           ? note.replace(/^ · /, '')
           : `live · ${sinceRollup} call${sinceRollup === 1 ? '' : 's'} since the last rollup`;
         meta.className = 'top-meta' + (isStale() ? ' stale' : '');
-        renderFeed();
         renderFxNote();
         // Not awaited: it re-renders itself if it files anything.
         lookupOrigins();
@@ -1969,6 +1912,7 @@
         { id: 'model_effort', label: 'Model:effort' },
         { id: 'type', label: 'Type' },
         { id: 'subtype', label: 'Type:subtype' },
+        { id: 'trigger', label: 'Trigger' },
         { id: 'thread', label: 'Thread' },
       ];
       // Chips that cut the same calls two ways. One split chip each, and only
@@ -1978,6 +1922,7 @@
         { id: 'provider', dims: ['provider'] },
         { id: 'model', dims: ['model', 'model_effort'] },
         { id: 'type', dims: ['type', 'subtype'] },
+        { id: 'trigger', dims: ['trigger'] },
         { id: 'thread', dims: ['thread'] },
       ];
       const familyOf = (d) => FAMILIES.find((f) => f.dims.includes(d));
@@ -2203,6 +2148,7 @@
         'claude-gateway': 'Claude Gateway', vertex: 'Vertex AI', anthropic: 'Anthropic',
         openai: 'OpenAI', openrouter: 'OpenRouter', xai: 'xAI', local: 'Local',
         'opencode-free': 'OpenCode Free', 'chatgpt-plan': 'ChatGPT plan',
+        'github-copilot': 'GitHub Copilot',
         'anthropic-subscription': 'Anthropic subscription', 'claude-plan': 'Claude plan',
         bedrock: 'Amazon Bedrock', foundry: 'Microsoft Foundry',
       };
@@ -2218,6 +2164,11 @@
         if (dim === 'subtype') return f.producer;
         if (dim === 'model') return f.model;
         if (dim === 'model_effort') return `${f.model}|${f.effort}`;
+        if (dim === 'trigger') {
+          if (f.trigger) return f.trigger;
+          const fire = f.thread && triggersDoc ? fireOf(f.thread, triggersDoc) : null;
+          return fire ? fire.trigger : '';
+        }
         return rootOf(f.thread || '') || '';
       }
 
@@ -2244,6 +2195,7 @@
           const [model, effort] = splitModelEffort(id);
           return `${modelName(model)} · ${effort || 'effort unknown'}`;
         }
+        if (dim === 'trigger') return id ? triggerName(id) : 'Not a trigger';
         return threadTitle(id);
       }
 
@@ -2427,20 +2379,33 @@
         const note = document.getElementById('an-note');
         note.hidden = true;
         let dims = groups.slice();
-        let threadsOn = dims.includes('thread');
+        let triggerOn = dims.includes('trigger');
+        let threadsOn = dims.includes('thread') || triggerOn;
         if (threadsOn && threadsState === 'idle') loadThreadsDaily();
+        if (triggerOn && triggersState === 'idle') loadTriggers();
         if (threadsOn && threadsState !== 'ready') {
-          // Never a thread grouping over a file that is not there: the rows
-          // would hold only the live tail and read as the whole day.
-          dims = dims.filter((d) => d !== 'thread');
+          // Never a thread or trigger grouping over a file that is not there:
+          // the rows would hold only the live tail and read as the whole day.
+          dims = dims.filter((d) => d !== 'thread' && d !== 'trigger');
           threadsOn = false;
+          triggerOn = false;
           note.hidden = false;
           note.textContent = threadsState === 'missing'
-            ? 'There is no per-thread rollup yet, so Thread is left out for now. The next hourly rollup writes it.'
+            ? 'There is no per-thread rollup yet, so Thread and Trigger are left out for now. The next hourly rollup writes it.'
             : 'Loading the per-thread rollup…';
+        } else if (triggerOn && triggersState !== 'ready') {
+          dims = dims.filter((d) => d !== 'trigger');
+          triggerOn = false;
+          note.hidden = false;
+          note.textContent = triggersState === 'missing'
+            ? 'There is no trigger rollup yet, so Trigger is left out for now. The next hourly rollup writes it.'
+            : 'Loading the trigger rollup…';
         } else if (threadsOn && (threadsDaily.last_sequence || 0) < (daily.last_sequence || 0)) {
           note.hidden = false;
           note.textContent = 'The per-thread split is from an older rollup than the totals, so its newest calls may be missing until the next run.';
+        } else if (triggerOn && triggersDoc.last_sequence !== threadsDaily.last_sequence) {
+          note.hidden = false;
+          note.textContent = 'The trigger and per-thread rollups are out of sync, so newest trigger fires may be missing until the next run.';
         }
 
         const dayFacts = new Map();
@@ -3092,87 +3057,125 @@
         return cacheWriteCost(cacheRates(s.model, s.day, isLongCall(s.model, s.tokens, s.day), ''), s.tokens, { [s.ttl]: s.tokens });
       }
 
-      function cacheRows(doc, days, pf) {
-        const picked = new Set(days), by = new Map();
-        // Cache evidence does not carry billing provider.
-        const cacheGroups = groups.filter((d) => d !== 'provider');
-        const dims = cacheGroups.some((d) => d === 'model' || d === 'model_effort') ? cacheGroups : cacheGroups.concat('model');
-        const row = (c) => {
-          const labels = dims.map((d) => [d, dimOf(d, c)]);
-          const id = JSON.stringify([c.day, labels]);
-          if (!by.has(id)) by.set(id, { day: c.day, labels, money: {}, unknown: {}, pings: 0, missedPings: 0, runs: 0, preTracking: 0, ttlUnknown: 0,
-            causes: { ttl_expiry: 0, handoff: 0, model_switch: 0, unknown: 0, first: 0, partial: 0 } });
-          return by.get(id);
+      function efficiencySummary(doc, days, pf) {
+        const picked = new Set(days);
+        const out = {
+          pingSpend: 0, avoided: 0, pings: 0, missedPings: 0, unpricedPings: 0,
+          runs: 0, confirmedRuns: 0, zeroRuns: 0, unscoredRuns: 0, preTracking: 0,
+          hasMissedField: Boolean(doc.fields?.includes('missed_pings')),
+          rewrites: { total: 0, ttl_expiry: 0, handoff: 0, model_switch: 0, unknown: 0 },
         };
-        const add = (r, k, v, n = 1) => { if (v === null) r.unknown[k] = (r.unknown[k] || 0) + n; else r.money[k] = (r.money[k] || 0) + v; };
         for (const c of doc.calls) {
           if (!picked.has(c.day) || !producerMatches(pf, c.producer)) continue;
-          const r = row(c), p = priceCacheCall(c);
-          for (const k of ['write', 'read', 'fresh']) add(r, k, p[k], c.calls);
-          if (!c.ttl_known && p.write !== null) r.ttlUnknown += c.calls;
-          if (c.ping) { r.pings += c.calls; r.missedPings += c.missed_pings || 0; add(r, 'ping', p.ping, c.calls); }
-          if (c.cause) r.causes[c.cause in r.causes ? c.cause : 'unknown'] += c.calls;
+          if (c.ping) {
+            out.pings += c.calls;
+            out.missedPings += c.missed_pings || 0;
+            const p = priceCacheCall(c);
+            if (p.ping === null) out.unpricedPings += c.calls;
+            else out.pingSpend += p.ping;
+          }
+          if (c.cause && c.cause in out.rewrites && !c.producer.startsWith(AUX_PREFIX) && c.producer !== KEEP_ALIVE_TYPE) {
+            out.rewrites[c.cause] += c.calls;
+            out.rewrites.total += c.calls;
+          }
         }
         for (const s of doc.savings) {
           if (!picked.has(s.day) || !producerMatches(pf, s.producer)) continue;
-          const r = row(s); r.runs++;
-          if (s.pre_tracking || s.unscored) r.preTracking++;
-          else add(r, 'saved', priceCacheSaving(s));
+          out.runs++;
+          if (s.pre_tracking || s.unscored) out.preTracking++;
+          else if (s.zero_saving) out.zeroRuns++;
+          else {
+            const v = priceCacheSaving(s);
+            if (v === null) out.unscoredRuns++;
+            else { out.avoided += v; out.confirmedRuns++; }
+          }
         }
-        return [...by.values()].sort((a, b) => a.day.localeCompare(b.day) || JSON.stringify(a.labels).localeCompare(JSON.stringify(b.labels)));
+        out.net = out.avoided - out.pingSpend;
+        out.roi = out.pingSpend > 0 ? out.avoided / out.pingSpend : null;
+        return out;
       }
-      function renderCacheStats(days, pf) {
-        const block = document.getElementById('cache-block');
-        if (!block?.open) return;
+
+      function renderEfficiency(days, pf) {
+        const host = document.getElementById('eff-body');
+        if (!host) return;
         if (cacheState === 'idle') loadCacheStats();
-        const note = document.getElementById('cache-note');
         if (cacheState !== 'ready') {
-          note.textContent = cacheState === 'missing' ? 'Cache evidence is unavailable. The next rollup creates it; older snapshots still work.' : 'Loading cache evidence…';
-          for (const id of ['cache-keep', 'cache-spend', 'cache-causes']) document.getElementById(id).innerHTML = '';
+          host.innerHTML = `<div class="eff-sub">${cacheState === 'missing'
+            ? 'Cache evidence is unavailable. The next hourly rollup creates it.'
+            : 'Loading cache evidence…'}</div>`;
           return;
         }
-        if (groups.includes('thread') && threadsState === 'idle') loadThreadsDaily();
-        note.textContent = `Evidence through ${new Date(cacheDoc.generated).toLocaleString()}. Newer live calls appear after the next rollup.`;
         const esc = lucidos.utils.escapeHtml;
-        const rows = cacheRows(cacheDoc, days, pf);
-        const label = (r) => `<div class="cache-label">${esc(dayLabel(r.day))} · ${r.labels.map(([d, id]) => esc(dimLabel(d, id))).join(' · ')}</div>`;
-        const money = (r, k, absentUnknown = false) => {
-          const n = r.unknown[k] || 0;
-          const known = r.money[k];
-          const amount = (known == null ? (n || absentUnknown ? 'Unknown' : fmtMoney(0)) : fmtMoney(known)) + (n ? ` · ${fmtInt(n)} unknown` : '');
-          if (k !== 'saved' || !r.preTracking) return amount;
-          return (known == null && !n ? 'Pre-tracking' : amount) + ` · ${fmtInt(r.preTracking)} before size tracking`;
-        };
-        const cells = (values) => '<dl class="cache-values">' + values.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('') + '</dl>';
-        const fill = (id, list, values) => {
-          document.getElementById(id).innerHTML = list.length ? list.map((r) => `<div class="cache-row">${label(r)}${cells(values(r))}</div>`).join('') : '<p class="sec-note">No matching events in this range.</p>';
-        };
-        fill('cache-keep', rows.filter((r) => r.pings || r.runs), (r) => [
-          ['Ping spend', money(r, 'ping')], ['Avoided rewrite spend', money(r, 'saved', !r.runs)],
-          ['Missed pings', cacheDoc.fields?.includes('missed_pings') ? fmtInt(r.missedPings) : 'Unknown'],
-          ['Pings / runs observed', `${fmtInt(r.pings)} / ${fmtInt(r.runs)}`]]);
-        const writes = (r) => money(r, 'write') +
-          (r.ttlUnknown ? ` · ${fmtInt(r.ttlUnknown)} call${r.ttlUnknown === 1 ? '' : 's'} at the base rate, lifetime unknown` : '');
-        fill('cache-spend', rows.filter((r) => ['write', 'read', 'fresh'].some((k) => k in r.money || k in r.unknown)), (r) => [
-          ['Cache writes', writes(r)], ['Cache reads', money(r, 'read')], ['Uncached input', money(r, 'fresh')]]);
-        fill('cache-causes', rows.filter((r) => Object.values(r.causes).some(Boolean)), (r) => [
-          ['TTL expiry', fmtInt(r.causes.ttl_expiry)], ['Handoff', fmtInt(r.causes.handoff)],
-          ['Model switch', fmtInt(r.causes.model_switch)], ['Cause unknown', fmtInt(r.causes.unknown)],
-          ['First writes', fmtInt(r.causes.first)], ['Appends after a read', fmtInt(r.causes.partial)]]);
-      }
-      document.getElementById('cache-block').addEventListener('toggle', () => render());
+        const s = efficiencySummary(cacheDoc, days, pf);
 
-      // ---- Cost by trigger ----------------------------------------------------
-      // One row per trigger id, opening into its fires. A thread belongs to
-      // the trigger of its top root, so a fire carries its sub-threads. The
-      // rollup writes triggers.json whole each run: fires per day, the fire
-      // roots, and proxied calls that name a trigger but sit in no fire tree.
+        let topHtml = '';
+        if (!s.pings && !s.runs) {
+          topHtml = '<div class="eff-main"><div class="eff-label">Keep-alive</div><div class="eff-sub">No keep-alive pings in this range.</div></div>';
+        } else {
+          const sign = s.net > 0 ? '+' : s.net < 0 ? '−' : '';
+          const cls = s.net > 0 ? 'pos' : s.net < 0 ? 'neg' : '';
+          const badge = s.roi != null
+            ? `<span class="label ${s.net >= 0 ? 'label-success' : 'label-danger'}">${s.roi.toFixed(1)}× return</span>`
+            : '';
+          const caveats = [];
+          if (s.runs > 0 && s.runs < 5) caveats.push(`small sample (${fmtInt(s.runs)} run${s.runs === 1 ? '' : 's'})`);
+          if (s.preTracking) caveats.push(`${fmtInt(s.preTracking)} pre-tracking`);
+          if (s.unscoredRuns) caveats.push(`${fmtInt(s.unscoredRuns)} run${s.unscoredRuns === 1 ? '' : 's'} without rewrite evidence`);
+          if (s.unpricedPings) caveats.push(`${fmtInt(s.unpricedPings)} unpriced ping${s.unpricedPings === 1 ? '' : 's'}`);
+          const missed = s.hasMissedField && s.missedPings > 0
+            ? ` · <span class="eff-warn">${fmtInt(s.missedPings)} missed</span>` : '';
+          const runBits = [];
+          if (s.confirmedRuns) runBits.push(`${fmtInt(s.confirmedRuns)} confirmed`);
+          if (s.zeroRuns) runBits.push(`${fmtInt(s.zeroRuns)} no-op`);
+          if (!runBits.length && s.runs) runBits.push(`${fmtInt(s.runs)} observed`);
+
+          topHtml =
+            `<div class="eff-top">` +
+              `<div class="eff-main">` +
+                `<div class="eff-head"><span class="eff-label">Keep-alive</span>${badge}</div>` +
+                `<div class="eff-verdict">` +
+                  `<span class="eff-net ${cls}">${sign}${fmtMoney(Math.abs(s.net))}</span>` +
+                  `<span class="eff-sub">${s.net >= 0 ? 'net saved' : 'net cost'}</span>` +
+                `</div>` +
+                (caveats.length ? `<div class="eff-sub">${esc(caveats.join(' · '))}</div>` : '') +
+              `</div>` +
+              `<div class="eff-stats">` +
+                `<div class="eff-stat">` +
+                  `<div class="eff-stat-v">${fmtMoney(s.pingSpend)}</div>` +
+                  `<div class="eff-stat-l">Ping spend</div>` +
+                  `<div class="eff-stat-sub">${fmtInt(s.pings)} ping${s.pings === 1 ? '' : 's'}${missed}</div>` +
+                `</div>` +
+                `<div class="eff-stat">` +
+                  `<div class="eff-stat-v">${fmtMoney(s.avoided)}</div>` +
+                  `<div class="eff-stat-l">Avoided rewrites</div>` +
+                  `<div class="eff-stat-sub">${esc(runBits.join(' · ') || 'none confirmed')}</div>` +
+                `</div>` +
+              `</div>` +
+            `</div>`;
+        }
+
+        const rwParts = [
+          s.rewrites.ttl_expiry && `${fmtInt(s.rewrites.ttl_expiry)} TTL expiry`,
+          s.rewrites.handoff && `${fmtInt(s.rewrites.handoff)} handoff`,
+          s.rewrites.model_switch && `${fmtInt(s.rewrites.model_switch)} model switch`,
+          s.rewrites.unknown && `${fmtInt(s.rewrites.unknown)} other`,
+        ].filter(Boolean);
+        const rwText = s.rewrites.total
+          ? `Session rewrites: ${fmtInt(s.rewrites.total)} (${rwParts.join(' · ')})`
+          : 'No cold session rewrites in this range';
+        const gen = new Date(cacheDoc.generated);
+        const stamp = localDay(gen) === localDay(new Date())
+          ? gen.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+          : gen.toLocaleString();
+        host.innerHTML = topHtml +
+          `<div class="eff-foot"><span>${esc(rwText)}</span><span>Rollup through ${esc(stamp)}</span></div>`;
+      }
+
+      // ---- Triggers (used by the Trigger grouping in Analysis) ----------------
       const TRIGGERS = 'artifacts/token-cost/triggers.json';
       let triggersDoc = null;
       let triggersState = 'idle';   // idle | loading | ready | missing
       const triggerNames = new Map();   // trigger id -> its live name
-      const triggerOpen = new Set();    // trigger rows opened by a click
-      const triggerAllFires = new Set();   // trigger rows whose "+ N more" was clicked
 
       async function loadTriggers() {
         if (triggersState === 'loading') return;
@@ -3194,16 +3197,6 @@
         render();
       }
 
-      /** The `n` local days ending `today`, oldest first. */
-      function daysBack(today, n) {
-        const end = new Date(today + 'T12:00:00');
-        return Array.from({ length: n }, (_, i) => {
-          const d = new Date(end);
-          d.setDate(end.getDate() - (n - 1 - i));
-          return localDay(d);
-        });
-      }
-
       /** The fire a thread belongs to, by its top root: from the rollup, else
        *  from the thread list for a fire newer than the rollup. */
       function fireOf(tid, doc) {
@@ -3215,355 +3208,9 @@
         return m?.trigger ? { root, trigger: m.trigger, started: m.created } : null;
       }
 
-      /** One day's proxied trigger calls as facts, each naming its trigger. */
-      function triggerCallFacts(day) {
-        const fields = triggersDoc?.fields || [];
-        const out = [];
-        for (const [trigger, keys] of Object.entries(triggersDoc?.calls?.[day] || {})) {
-          for (const [key, r] of Object.entries(keys)) {
-            const [producer, model, effort = ''] = key.split('|');
-            const u = rowToU(r, fields);
-            out.push({ day, thread: '', trigger, session: '', key, producer, model, effort, provider: providerOfKey(key), u, cost: costOf(model, u, u.long, day) });
-          }
-        }
-        return out;
-      }
-
-      /** The panel's rows from per-day facts. `dayFacts` must cover the range
-       *  and the last 30 days. Unpriced spend is left out, as everywhere. */
-      function triggerRows(dayFacts, doc, days, today) {
-        const inRange = new Set(days);
-        const week = new Set(daysBack(today, 7));
-        const month = daysBack(today, 30);
-        const monthSet = new Set(month);
-        const by = new Map();
-        const rowFor = (id) => {
-          if (!by.has(id)) by.set(id, { id, fires: 0, cost: 0, scriptCost: null, today: 0, d7: 0, d30: 0, models: new Map(), daily: new Map(), fireMap: new Map() });
-          return by.get(id);
-        };
-        const fireFor = (r, fire) => {
-          if (!r.fireMap.has(fire.root)) r.fireMap.set(fire.root, { root: fire.root, started: fire.started || null, cost: 0, models: new Map() });
-          return r.fireMap.get(fire.root);
-        };
-        const bump = (m, k, v) => m.set(k, (m.get(k) || 0) + v);
-        for (const [day, facts] of dayFacts) {
-          for (const f of facts) {
-            if (f.cost === null) continue;
-            const fire = f.trigger ? null : f.thread && fireOf(f.thread, doc);
-            const id = f.trigger || fire?.trigger;
-            if (!id) continue;
-            const r = rowFor(id);
-            if (inRange.has(day)) {
-              r.cost += f.cost;
-              bump(r.models, f.model, f.cost);
-              if (fire) { const fr = fireFor(r, fire); fr.cost += f.cost; bump(fr.models, f.model, f.cost); }
-              else r.scriptCost = (r.scriptCost || 0) + f.cost;
-            }
-            if (day === today) r.today += f.cost;
-            if (week.has(day)) r.d7 += f.cost;
-            if (monthSet.has(day)) { r.d30 += f.cost; bump(r.daily, day, f.cost); }
-          }
-        }
-        // A fire that started in the range is listed even when it cost nothing.
-        const startedIn = (fr) => fr.started && inRange.has(localDay(new Date(fr.started)));
-        for (const [root, [trigger, started]] of Object.entries(doc.threads || {})) {
-          if (startedIn({ started })) fireFor(rowFor(trigger), { root, started });
-        }
-        for (const [id, t] of Object.entries(doc.triggers || {})) {
-          const n = days.reduce((s, d) => s + (t.fires?.[d] || 0), 0);
-          if (n) rowFor(id).fires = n;
-        }
-        const top = (m) => [...m].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
-        return [...by.values()].map((r) => {
-          const fireList = [...r.fireMap.values()]
-            .map((fr) => ({ root: fr.root, started: fr.started, cost: fr.cost, model: top(fr.models) }))
-            .sort((a, b) => (b.started || '').localeCompare(a.started || ''));
-          const withThread = fireList.filter(startedIn).length;
-          return {
-            id: r.id, fires: r.fires, cost: r.cost, scriptCost: r.scriptCost, today: r.today, d7: r.d7, d30: r.d30,
-            avg: r.fires ? r.cost / r.fires : null,
-            mix: [...r.models].sort((a, b) => b[1] - a[1]),
-            daily: month.map((d) => r.daily.get(d) || 0),
-            fireList, noThread: Math.max(0, r.fires - withThread),
-          };
-        }).sort((a, b) => b.cost - a.cost || b.d30 - a.d30 || b.fires - a.fires);
-      }
-
       function triggerName(id) {
         return triggerNames.get(id) || triggersDoc?.triggers?.[id]?.name || 'Unnamed trigger';
       }
-
-      /** "Opus 5.5 72% · GPT-5.5 20% +1": the two costliest models. */
-      function mixLabel(mix) {
-        const total = mix.reduce((t, [, c]) => t + c, 0);
-        if (!total) return '–';
-        const head = mix.slice(0, 2).map(([m, c]) => `${modelName(m)} ${Math.round((c / total) * 100)}%`).join(' · ');
-        return mix.length > 2 ? `${head} +${mix.length - 2}` : head;
-      }
-
-      function sparkline(values) {
-        const max = Math.max(...values);
-        const step = values.length > 1 ? 100 / (values.length - 1) : 0;
-        const pts = values.map((v, i) => `${(i * step).toFixed(2)},${(max ? 19 - (v / max) * 18 : 19).toFixed(2)}`).join(' ');
-        return `<svg class="tg-spark" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}"/></svg>`;
-      }
-
-      function fireLabel(started) {
-        if (!started) return 'Start not recorded';
-        const d = new Date(started);
-        return `${dayLabel(localDay(d))} ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
-      }
-
-      function renderTriggers(days, pf) {
-        const block = document.getElementById('trigger-block');
-        if (!block || !block.open) return;
-        const note = document.getElementById('tg-note');
-        const body = document.getElementById('tg-body');
-        if (triggersState === 'idle') loadTriggers();
-        if (threadsState === 'idle') loadThreadsDaily();
-        if (triggersState !== 'ready' || threadsState !== 'ready') {
-          const missing = triggersState === 'missing' ? 'trigger rollup' : threadsState === 'missing' ? 'per-thread rollup' : null;
-          note.hidden = false;
-          note.textContent = missing
-            ? `There is no ${missing} yet, so trigger costs cannot be shown. The next hourly rollup writes it.`
-            : 'Loading the trigger rollup…';
-          body.innerHTML = '';
-          return;
-        }
-        if (triggersDoc.last_sequence !== threadsDaily.last_sequence || threadsDaily.last_sequence < daily.last_sequence) {
-          note.hidden = false;
-          note.textContent = 'The trigger and per-thread rollups are out of sync. Costs will appear when both files match.';
-          body.innerHTML = '';
-          return;
-        }
-        note.hidden = true;
-        const today = localDay(new Date());
-        const dayFacts = new Map();
-        for (const day of new Set([...days, ...daysBack(today, 30)])) {
-          dayFacts.set(day, factsFor(day, null, true).concat(triggerCallFacts(day)).filter((f) => producerMatches(pf, f.producer)));
-        }
-        if ([...dayFacts.values()].some((fs) => fs.some((f) => f.thread && !threadMeta.has(f.thread)))) lookupThreads();
-        const rows = triggerRows(dayFacts, triggersDoc, days, today);
-        if (!rows.length) {
-          body.innerHTML = '<tr><td colspan="9"><div class="empty-state">No trigger fired or spent in this range or the last 30 days.</div></td></tr>';
-          return;
-        }
-        const esc = lucidos.utils.escapeHtml;
-        const cell = (x) => `<td class="num">${x}</td>`;
-        const indent = 'style="padding-left: calc(1.25rem + var(--space-sm))"';
-        let html = '';
-        for (const r of rows) {
-          const open = triggerOpen.has(r.id);
-          const kids = r.fireList.length || r.noThread || r.scriptCost !== null;
-          html += `<tr class="an-row${kids ? ' kids' : ''}" data-tg="${escAttr(r.id)}">` +
-            `<td><span class="tw">${kids ? (open ? '▾' : '▸') : ''}</span>${esc(triggerName(r.id))}</td>` +
-            cell(fmtInt(r.fires)) + cell(fmtMoney(r.cost)) + cell(fmtMoney(r.today)) + cell(fmtMoney(r.d7)) +
-            cell(fmtMoney(r.d30)) + cell(moneyOr(r.avg)) + `<td>${esc(mixLabel(r.mix))}</td>` +
-            `<td>${sparkline(r.daily)}</td></tr>`;
-          if (!open) continue;
-          const shown = triggerAllFires.has(r.id) ? r.fireList : r.fireList.slice(0, LEVEL_ROWS);
-          for (const f of shown) {
-            const title = threadTitle(f.root);
-            html += `<tr class="an-row deep"><td ${indent} data-tooltip="${escAttr(title)}">` +
-              `<a class="an-link" href="#" data-thread="${escAttr(f.root)}">${esc(fireLabel(f.started))}</a>` +
-              ` <span class="muted">${esc(title)}</span></td>` +
-              '<td></td>' + cell(fmtMoney(f.cost)) + '<td></td><td></td><td></td><td></td>' +
-              `<td>${esc(f.model ? modelName(f.model) : '–')}</td><td></td></tr>`;
-          }
-          if (shown.length < r.fireList.length) {
-            const more = r.fireList.length - shown.length;
-            html += `<tr class="an-row deep kids" data-tg-more="${escAttr(r.id)}"><td ${indent} colspan="9">+ ${fmtInt(more)} more fire${more === 1 ? '' : 's'}</td></tr>`;
-          }
-          if (r.noThread) {
-            html += `<tr class="an-row deep"><td ${indent}>${fmtInt(r.noThread)} fire${r.noThread === 1 ? '' : 's'} with no thread</td>` +
-              cell(fmtInt(r.noThread)) + '<td colspan="7"></td></tr>';
-          }
-          if (r.scriptCost !== null) {
-            html += `<tr class="an-row deep"><td ${indent}>Script calls outside fire threads</td><td></td>` +
-              cell(fmtMoney(r.scriptCost)) + '<td colspan="6"></td></tr>';
-          }
-        }
-        body.innerHTML = html;
-      }
-
-      document.getElementById('trigger-block').addEventListener('toggle', () => render());
-      document.getElementById('tg-body').addEventListener('click', (e) => {
-        const link = e.target.closest?.('[data-thread]');
-        if (link) {
-          e.preventDefault();
-          lucidos.ui.navigate('thread', { id: link.dataset.thread });
-          return;
-        }
-        const more = e.target.closest?.('[data-tg-more]');
-        if (more) { triggerAllFires.add(more.dataset.tgMore); render(); return; }
-        const tr = e.target.closest?.('[data-tg]');
-        if (!tr) return;
-        const id = tr.dataset.tg;
-        if (triggerOpen.has(id)) triggerOpen.delete(id); else triggerOpen.add(id);
-        render();
-      });
-
-      // ---- Handoffs -----------------------------------------------------------
-      // One row per handoff checkpoint, opening into its handoffs. The rollup
-      // writes handoffs.json whole each run: per handoff, token rows for the
-      // narrative turn and for the calls either side of the boundary, which
-      // are priced here at the card in force on the handoff's day.
-      const HANDOFFS = 'artifacts/token-cost/handoffs.json';
-      let handoffsDoc = null;
-      let handoffsState = 'idle';   // idle | loading | ready | missing
-      const handoffOpen = new Set();   // checkpoint groups opened by a click
-
-      async function loadHandoffs() {
-        if (handoffsState === 'loading') return;
-        handoffsState = 'loading';
-        try {
-          handoffsDoc = JSON.parse(await lucidos.data.read(HANDOFFS));
-          handoffsState = 'ready';
-        } catch (e) {
-          console.info('token-cost: no handoff file yet', e && e.message);
-          handoffsDoc = null;
-          handoffsState = 'missing';
-        }
-        render();
-      }
-
-      /** A handoff's token rows priced: cost, calls, and whether any part had
-       *  no card (that part is left out, as everywhere else). */
-      function priceRows(rows, fields, day) {
-        const out = { cost: 0, calls: 0, unpriced: false };
-        for (const [key, r] of Object.entries(rows || {})) {
-          const u = rowToU(r, fields);
-          const c = costOf(key.split('|')[1], u, u.long, day);
-          if (c === null) out.unpriced = true;
-          else { out.cost += c; out.calls += u.calls; }
-        }
-        return out;
-      }
-
-      /** One handoff, measured. `held` is whether the estimate's verdict
-       *  matched: pays and calls got cheaper, or no and they did not. */
-      function measureHandoff(h, fields) {
-        const before = priceRows(h.before, fields, h.day);
-        const after = priceRows(h.after, fields, h.day);
-        const narrative = h.narrative ? priceRows(h.narrative, fields, h.day) : null;
-        const perBefore = before.calls ? before.cost / before.calls : null;
-        const perAfter = after.calls ? after.cost / after.calls : null;
-        const change = perBefore && perAfter != null ? perAfter / perBefore - 1 : null;
-        const held = h.pays == null || change == null ? null : h.pays ? change < 0 : change >= 0;
-        return { h, before, after, narrative, perBefore, perAfter, change, held };
-      }
-
-      const meanOf = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
-
-      /** A checkpoint group: each handoff weighs the same, so one long
-       *  session cannot speak for the rest. */
-      function handoffGroup(id, ms) {
-        // Warm by the recorded opening. A legacy successor thread recorded
-        // none, so its last turn shows on its own row but not in this mean.
-        const warm = ms.filter((m) => m.narrative && m.h.opening === 'narrative');
-        const perBefore = meanOf(ms.map((m) => m.perBefore).filter((x) => x != null));
-        const perAfter = meanOf(ms.map((m) => m.perAfter).filter((x) => x != null));
-        const judged = ms.filter((m) => m.held != null);
-        return {
-          id, ms, warm: warm.length, cold: ms.filter((m) => m.h.opening === 'brief').length,
-          legacy: ms.filter((m) => m.h.kind === 'thread').length,
-          narrative: meanOf(warm.map((m) => m.narrative.cost)),
-          perBefore, perAfter,
-          change: perBefore && perAfter != null ? perAfter / perBefore - 1 : null,
-          held: judged.filter((m) => m.held).length, judged: judged.length,
-        };
-      }
-
-      const fmtChange = (x) => (x == null ? '–' : `${x > 0 ? '+' : ''}${(x * 100).toFixed(0)}%`);
-      const moneyOr = (x) => (x == null ? '–' : fmtMoney(x));
-
-      /** "Claude Code · Opus 5.5 · high" for a producer|model|effort id. */
-      function implementerLabel(id) {
-        if (!id) return '';
-        const [producer, model, effort] = id.split('|');
-        return [producerLabel(producer), model && modelName(model), effort].filter(Boolean).join(' · ');
-      }
-
-      function renderHandoffs(days) {
-        const block = document.getElementById('handoff-block');
-        if (!block || !block.open) return;
-        const note = document.getElementById('ho-note');
-        const body = document.getElementById('ho-body');
-        if (handoffsState === 'idle') loadHandoffs();
-        if (handoffsState !== 'ready') {
-          note.hidden = false;
-          note.textContent = handoffsState === 'missing'
-            ? 'There is no handoff file yet. The next hourly rollup writes it.'
-            : 'Loading the handoffs…';
-          body.innerHTML = '';
-          return;
-        }
-        note.hidden = true;
-        const esc = lucidos.utils.escapeHtml;
-        const fields = handoffsDoc.fields || [];
-        const titles = handoffsDoc.threads || {};
-        const inRange = new Set(days);
-        const by = new Map();
-        for (const h of handoffsDoc.handoffs || []) {
-          if (!inRange.has(h.day)) continue;
-          const id = h.checkpoint || '';
-          if (!by.has(id)) by.set(id, []);
-          by.get(id).push(measureHandoff(h, fields));
-        }
-        const groups = [...by].map(([id, ms]) => handoffGroup(id, ms)).sort((a, b) => b.ms.length - a.ms.length);
-        if (!groups.length) {
-          body.innerHTML = '<tr><td colspan="7"><div class="empty-state">No handoffs in this range.</div></td></tr>';
-          return;
-        }
-        const cell = (x) => `<td class="num">${x}</td>`;
-        let html = '';
-        for (const g of groups) {
-          const open = handoffOpen.has(g.id);
-          const kinds = [g.warm && `${g.warm} warm`, g.cold && `${g.cold} cold`, g.legacy && `${g.legacy} successor thread${g.legacy === 1 ? '' : 's'}`]
-            .filter(Boolean).join(' · ');
-          html += `<tr class="an-row kids" data-ho="${escAttr(g.id)}">` +
-            `<td><span class="tw">${open ? '▾' : '▸'}</span>${esc(g.id || 'No checkpoint')}</td>` +
-            `<td class="num">${fmtInt(g.ms.length)}${kinds ? ` <span class="muted">${esc(kinds)}</span>` : ''}</td>` +
-            cell(moneyOr(g.narrative)) + cell(moneyOr(g.perBefore)) + cell(moneyOr(g.perAfter)) +
-            cell(fmtChange(g.change)) + cell(g.judged ? `${g.held} of ${g.judged}` : '–') + '</tr>';
-          if (!open) continue;
-          for (const m of g.ms.slice().sort((a, b) => (b.h.at || '').localeCompare(a.h.at || ''))) {
-            const h = m.h;
-            const title = titles[h.thread] || threadMeta.get(h.thread)?.title || 'Untitled thread';
-            const step = h.kind === 'thread'
-              ? 'successor thread'
-              : `session ${h.from_session} → ${h.to_session}`;
-            const from = implementerLabel(h.from), to = implementerLabel(h.to);
-            const ran = from && to && from !== to ? ` · ${from} → ${to}` : '';
-            const opening = h.opening === 'brief' ? 'cold' : h.opening === 'narrative' ? 'warm' : 'opening not recorded';
-            const verdict = h.pays == null ? '–'
-              : `${h.pays ? 'pays' : 'does not pay'}${m.held == null ? '' : m.held ? ' · held' : ' · missed'}`;
-            html += `<tr class="an-row deep">` +
-              `<td style="padding-left: calc(1.25rem + var(--space-sm))" data-tooltip="${escAttr(title)}">` +
-              `<a class="an-link" href="#" data-thread="${escAttr(h.to_thread || h.thread)}">${esc(title)}</a>` +
-              ` <span class="an-sub">${esc(step)}</span><span class="muted">${esc(ran)}</span></td>` +
-              `<td class="num">${esc(h.day)}${h.progress ? ` <span class="muted">${esc(h.progress)}</span>` : ''} <span class="muted">${opening}</span></td>` +
-              cell(m.narrative ? fmtMoney(m.narrative.cost) : '–') + cell(moneyOr(m.perBefore)) + cell(moneyOr(m.perAfter)) +
-              cell(fmtChange(m.change)) + cell(esc(verdict)) + '</tr>';
-          }
-        }
-        body.innerHTML = html;
-      }
-
-      document.getElementById('handoff-block').addEventListener('toggle', () => render());
-      document.getElementById('ho-body').addEventListener('click', (e) => {
-        const link = e.target.closest?.('[data-thread]');
-        if (link) {
-          e.preventDefault();
-          lucidos.ui.navigate('thread', { id: link.dataset.thread });
-          return;
-        }
-        const tr = e.target.closest?.('[data-ho]');
-        if (!tr) return;
-        const id = tr.dataset.ho;
-        if (handoffOpen.has(id)) handoffOpen.delete(id); else handoffOpen.add(id);
-        render();
-      });
 
       /** "asked for X" under a model another model answered for. A provider
        *  that reroutes a retired id does it silently, so the row says so: the
@@ -3693,51 +3340,6 @@
 
         if (!quiet) render();
         return true;
-      }
-
-      /** The live feed, rebuilt from the collapsed view.
-       *
-       *  Rebuilt rather than appended to, for the same reason the totals are
-       *  derived: rows do not arrive in time order once a catch-up is filling
-       *  a hole behind the stream, and a collapsed streaming frame must not
-       *  appear as a call that was never priced. Sixty rows is nothing to
-       *  rebuild, and it removes any way for the list and the numbers above it
-       *  to disagree. */
-      function renderFeed() {
-        const feed = document.getElementById('feed');
-        const rows = countedLive().slice().sort((a, b) => (b.at < a.at ? -1 : b.at > a.at ? 1 : 0)).slice(0, 60);
-        if (!rows.length) {
-          feed.innerHTML = '<div class="empty-state">Waiting for the next model call…</div>';
-          return;
-        }
-        // The newest row keeps its entry animation only while it is genuinely
-        // new, so a periodic rebuild does not re-animate the whole list.
-        const top = rows[0];
-        const isNew = top.seq != null && top.seq !== lastAnimatedSeq;
-        if (isNew) lastAnimatedSeq = top.seq;
-
-        feed.innerHTML = '';
-        for (const call of rows) {
-          const fresh = Math.max(0, call.in - call.cache_read - call.cache_write);
-          const row = document.createElement('div');
-          row.className = 'feed-row' + (isNew && call === top ? ' fresh-row' : '');
-          row.dataset.at = call.at;
-          const t = new Date(call.at);
-          const day = localDay(t);
-          const tokens = { in: call.in, out: call.out, cache_read: call.cache_read, cache_write: call.cache_write, ...ttlFields(call) };
-          const long = isLongCall(call.model, call.in, day);
-          const cost = costOf(call.model, { ...tokens, flex: call.flex && !long ? tokens : null }, long ? tokens : null, day);
-          row.innerHTML =
-            `<div class="feed-time">${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}:${String(t.getSeconds()).padStart(2, '0')}</div>` +
-            `<div class="feed-model">${lucidos.utils.escapeHtml(modelName(call.model))}` +
-              (call.asked ? ` <span class="routed-note">asked for ${lucidos.utils.escapeHtml(modelName(call.asked))}</span>` : '') +
-              `</div>` +
-            `<div class="feed-tok">${fmtTok(fresh)} fresh · ${fmtTok(call.cache_read)} cached · ${fmtTok(call.out)} out</div>` +
-            (cost === null
-              ? '<div class="feed-cost"><span class="label label-warning">unpriced</span></div>'
-              : `<div class="feed-cost">${fmtMoney(cost)}</div>`);
-          feed.appendChild(row);
-        }
       }
 
       /** Raw model id -> the display label the picker already shows.
@@ -4322,8 +3924,11 @@
         const agentIds = ids.filter((pid) => typeParent(pid) === AGENT);
         if (agentIds.length > 1) options.push({ value: AGENT_ALL, label: `${producerLabel(AGENT)} (all)` });
         for (const pid of ids) {
-          // "Chat" alone could be anything; the agent's origins carry its name.
-          const label = typeParent(pid) === AGENT ? `${producerLabel(AGENT)} · ${dimLabel('subtype', pid)}` : producerLabel(pid);
+          // "Trigger" alone could be anything; the agent's origins carry its name,
+          // without repeating it when the subtype label already is the agent's name.
+          const ag = producerLabel(AGENT);
+          const sub = dimLabel('subtype', pid);
+          const label = typeParent(pid) === AGENT ? (sub === ag ? ag : `${ag} · ${sub}`) : producerLabel(pid);
           options.push({ value: pid, label });
         }
 
@@ -5393,10 +4998,6 @@
         }
         else if (path.includes('token-cost/cache.json')) {
           if (cacheState !== 'idle') { cacheState = 'idle'; render(); }
-        }
-        else if (path.includes('token-cost/handoffs.json')) {
-          // Re-read only if it was read at all; otherwise opening the block does.
-          if (handoffsState !== 'idle') { handoffsState = 'idle'; render(); }
         }
         else if (path.endsWith(OVERRIDE)) onFileWritten(OVERRIDE);
         else if (path.endsWith(SETTINGS)) onFileWritten(SETTINGS);

@@ -80,15 +80,14 @@ const harness = src + `
   setDaily(d){ daily = d; }, setPricing(p){ pricing = p; },
   setGroups(g = DEFAULT_GROUPS){ groups = g; expanded.clear(); }, expand(p){ expanded.add(p); }, threadMeta,
   setThreads(t){ threadsDaily = t; threadsState = t ? 'ready' : 'missing'; },
-  setHandoffs(d){ handoffsDoc = d; handoffsState = d ? 'ready' : 'missing'; }, measureHandoff, handoffOpen,
-  priceCacheCall, priceCacheSaving, cacheRows, renderCacheStats, loadCacheStats,
+  priceCacheCall, priceCacheSaving, efficiencySummary, renderEfficiency, loadCacheStats,
   writeBundle, costParts, foldCall, rowToU,
   setCache(d){ cacheDoc = d; cacheState = d ? 'ready' : 'missing'; }, get cacheDoc(){ return cacheDoc; },
   get daily(){ return daily; },
   get metaText(){ return document.getElementById('meta').textContent; },
   factsFor, dimOf, groupLevel, rowCells, foldCall, providerOfKey, noteKeepAliveAnchor, dimLabel, producerLabel, typeParent, dims: DIMS, producerMatches, syncProducerFilter, pickDim, chooseDim, oneOfEachFamily,
   noteThreadOrigins, originOfSummary, learnThreadOrigins, lookupOrigins, threadOrigins, resetOrigins(){ threadOrigins.clear(); originAsked.clear(); originLookupAt = 0; },
-  resetLive(){ live=[]; seenSeq=new Set(); liveRevision++; }, get feedRows(){ return document.getElementById('feed').children.map(c=>c.dataset.at); }, renderFeed,
+  resetLive(){ live=[]; seenSeq=new Set(); liveRevision++; },
 };
 `;
 new Function(harness)();
@@ -136,11 +135,6 @@ const n5=tc.countedLive().length;
 tc.pushLive(mk(cursor+30,'2026-08-13T14:12:00Z','codex','gpt-5.5',[100,0,0,10]));
 tc.pushLive(mk(cursor+31,'2026-08-13T14:12:01Z','codex','gpt-5.5',[100,0,0,10]));
 ok(tc.countedLive().length===n5+2, 'two identical codex calls both count');
-
-console.log('\n6. feed rows are newest first by timestamp');
-tc.renderFeed(); const rows = tc.feedRows;
-const sorted = [...rows].sort().reverse();
-ok(JSON.stringify(rows)===JSON.stringify(sorted), 'feed order is descending by time: '+rows.slice(0,3).join(' '));
 
 console.log('\n7. today is always a column');
 const today = tc.localDay(new Date());
@@ -837,10 +831,10 @@ console.log('\n36. the type hierarchy');
 ok(tc.typeParent('auxiliary:memory') === 'auxiliary' && tc.typeParent('auxiliary') === 'auxiliary', 'every auxiliary id sits under auxiliary');
 ok(tc.typeParent('cache_keep_alive') === 'auxiliary', 'a keep-alive ping sits under auxiliary');
 ok(tc.typeParent('unknown') === 'auxiliary' && tc.typeParent('mystery') === 'auxiliary', 'so does any producer with no type');
-ok(['main_llm', 'claude_code', 'codex', 'pi', 'jev_browser'].every((p) => tc.typeParent(p) === p), 'a typed producer is its own row');
-ok(tc.producerMatches('auxiliary:*', 'cache_keep_alive') && tc.producerMatches('auxiliary:*', 'mystery') && !tc.producerMatches('auxiliary:*', 'claude_code') && !tc.producerMatches('auxiliary:*', 'pi'),
+ok(['main_llm', 'claude_code', 'codex', 'copilot', 'pi', 'jev_browser'].every((p) => tc.typeParent(p) === p), 'a typed producer is its own row');
+ok(tc.producerMatches('auxiliary:*', 'cache_keep_alive') && tc.producerMatches('auxiliary:*', 'mystery') && !tc.producerMatches('auxiliary:*', 'claude_code') && !tc.producerMatches('auxiliary:*', 'copilot') && !tc.producerMatches('auxiliary:*', 'pi'),
    'Auxiliary (all) matches the whole family');
-ok(tc.dimLabel('type', 'claude_code') === 'Claude Code' && tc.dimLabel('type', 'pi') === 'Pi' && tc.dimLabel('type', 'auxiliary') === 'Auxiliary', 'a top row is labelled by its family');
+ok(tc.dimLabel('type', 'claude_code') === 'Claude Code' && tc.dimLabel('type', 'copilot') === 'Copilot' && tc.dimLabel('type', 'pi') === 'Pi' && tc.dimLabel('type', 'auxiliary') === 'Auxiliary', 'a top row is labelled by its family');
 ok(tc.dimLabel('subtype', 'cache_keep_alive') === 'Cache keep-alive' && tc.dimLabel('subtype', 'auxiliary:title') === 'Title', 'a sub-type by its own label');
 ok(tc.dimLabel('subtype', 'auxiliary') === 'Auxiliary (unspecified)', 'a call with no purpose says it is an unspecified auxiliary call');
 ok(!tc.dims.some((d) => d.id === 'producer'), 'there is no separate Producer chip');
@@ -887,8 +881,8 @@ ok(tc.typeParent('main_llm:chat') === 'main_llm' && tc.typeParent('main_llm:trig
    && tc.typeParent('main_llm:other') === 'main_llm' && tc.typeParent('main_llm') === 'main_llm', 'every origin sits under Lucidos Agent');
 ok(tc.typeParent('auxiliary:title') === 'auxiliary', 'an auxiliary call does not');
 ok(tc.dimLabel('type', tc.typeParent('main_llm:trigger')) === 'Lucidos Agent', 'the Type row keeps its name');
-ok(tc.dimLabel('subtype', 'main_llm:chat') === 'Chat' && tc.dimLabel('subtype', 'main_llm:trigger') === 'Trigger', 'the sub-types read Chat and Trigger');
-ok(tc.dimLabel('subtype', 'main_llm') === 'Origin unknown', 'a legacy row reads Origin unknown, never Chat');
+ok(tc.dimLabel('subtype', 'main_llm:chat') === 'Lucidos Agent' && tc.dimLabel('subtype', 'main_llm:trigger') === 'Trigger', 'the sub-types read Lucidos Agent and Trigger');
+ok(tc.dimLabel('subtype', 'main_llm') === 'Origin unknown', 'a legacy row reads Origin unknown, never Lucidos Agent');
 ok(tc.dimLabel('subtype', 'main_llm:other') === 'Other origin', 'a system-started thread reads Other origin');
 
 tc.setGroups(['type']); tc.render();
@@ -901,7 +895,8 @@ ok(/\$63\.00/.test(money()) && heroMoney() === '$63.00', 'the total is unchanged
 tc.setGroups(['type', 'subtype']); tc.expand('/type:main_llm'); tc.render();
 const r39b = rowsOf();
 ok(r39b.length === 3 + 4, 'Type:subtype opens Lucidos Agent into its four origins: '+r39b.length);
-ok(/\$1\.00/.test(row39(r39b, />Chat</)) && /\$2\.00/.test(row39(r39b, />Trigger</)), 'Chat and Trigger each keep their own cost');
+ok(/\$1\.00/.test(row39(r39b, /<td[^>]*class="[^"]*indent[^"]*"[^>]*>.*>Lucidos Agent</)) || r39b.filter((r) => />Lucidos Agent</.test(r)).some((r) => /\$1\.00/.test(r)), 'Lucidos Agent chat origin keeps its own cost');
+ok(/\$2\.00/.test(row39(r39b, />Trigger</)), 'Trigger keeps its own cost');
 ok(/\$4\.00/.test(row39(r39b, /Origin unknown/)), 'the legacy row is its own sub-type');
 ok(/\$8\.00/.test(row39(r39b, /Other origin/)), 'and so is a system-started thread');
 tc.expand('/type:claude_code'); tc.render();
@@ -917,7 +912,7 @@ ok(rowsOf().length === 6 + 1 && /\$2\.00/.test(row39(rowsOf(), />Trigger</)), 'T
 const opts39 = agentSel().options;
 const label39 = (v) => opts39.find((o) => o.value === v)?.label;
 ok(label39('main_llm:*') === 'Lucidos Agent (all)', 'the filter offers Lucidos Agent (all)');
-ok(label39('main_llm:chat') === 'Lucidos Agent · Chat' && label39('main_llm:trigger') === 'Lucidos Agent · Trigger', 'and each origin, named after the agent');
+ok(label39('main_llm:chat') === 'Lucidos Agent' && label39('main_llm:trigger') === 'Lucidos Agent · Trigger', 'and each origin, named after the agent without repeating it');
 ok(label39('main_llm') === 'Lucidos Agent · Origin unknown', 'the legacy rows are listed as unknown');
 ok(opts39.findIndex((o) => o.value === 'main_llm:*') < opts39.findIndex((o) => o.value === 'main_llm:chat'), 'the group sits before its members');
 ok(tc.producerMatches('main_llm:*', 'main_llm') && tc.producerMatches('main_llm:*', 'main_llm:trigger') && !tc.producerMatches('main_llm:*', 'auxiliary:title'),
@@ -1129,45 +1124,6 @@ tc.resetLive();
 tc.setThreads({ last_sequence:0, fields:[], days:{}, hours:{} });
 tc.setGroups(['type', 'model']);
 
-console.log('\n45. the handoff view: narrative cost, cost per call either side, verdicts held');
-tc.setPricing(tableWith({ 'acme-1': { uncached_in:1, cache_write:0, cache_read:0, out:0 } }));
-const HF = ['calls','cached_calls','in','cache_read','cache_write','out','seconds','max_in'];
-const ho = (o) => ({ kind:'session', thread:'two', to_thread:'two', from_session:1, to_session:2, day:today,
-  at:today+'T10:00:00Z', opening:'narrative', checkpoint:'phase-commit', progress:'2/5', pays:true,
-  from:'claude_code|acme-1|high', to:'codex|acme-1', narrative:{ 'claude_code|acme-1|high': [2, 2, 1e6] },
-  before:{ 'claude_code|acme-1|high': [10, 10, 4e6] }, after:{ 'codex|acme-1': [10, 10, 1e6] }, ...o });
-// Warm and paid: 0.40 a call before, 0.10 after. Cold, said pays, got dearer.
-// A legacy successor thread with no recorded opening. One with no checkpoint.
-tc.setHandoffs({ fields:HF, threads:{ two:'Two-session thread', old:'Old chain' }, handoffs:[
-  ho({}),
-  ho({ at:today+'T11:00:00Z', opening:'brief', narrative:null, from_session:2, to_session:3,
-       before:{ 'codex|acme-1': [10, 10, 1e6] }, after:{ 'claude_code|acme-1': [10, 10, 2e6] } }),
-  ho({ kind:'thread', thread:'old', to_thread:'old2', from_session:null, to_session:null, opening:null, pays:false,
-       before:{ 'claude_code|acme-1': [10, 10, 2e6] }, after:{ 'claude_code|acme-1': [10, 10, 3e6] } }),
-  ho({ checkpoint:null, pays:null }),
-  ho({ day:'2001-01-01' }),
-] });
-const m45 = tc.measureHandoff(ho({}), HF);
-ok(Math.abs(m45.narrative.cost - 1) < 1e-9, 'a warm handoff\'s narrative turn is priced: '+m45.narrative.cost);
-ok(Math.abs(m45.perBefore - 0.4) < 1e-9 && Math.abs(m45.perAfter - 0.1) < 1e-9, 'cost per call either side');
-ok(Math.abs(m45.change + 0.75) < 1e-9 && m45.held === true, 'calls got 75% cheaper, so a pays verdict held');
-const block45 = document.getElementById('handoff-block');
-block45.open = true;
-tc.render();
-const body45 = () => document.getElementById('ho-body').innerHTML;
-ok(/phase-commit/.test(body45()) && /No checkpoint/.test(body45()), 'one row per checkpoint, and one for none');
-ok(/>3 <span class="muted">1 warm · 1 cold · 1 successor thread<\/span>/.test(body45()), 'the group counts warm, cold and legacy handoffs: '+(body45().match(/>3 <span[^<]*<\/span>/)||[''])[0]);
-ok(/2 of 3/.test(body45()), 'the warm pays and the legacy no-pay held, the cold pays did not');
-ok(!/2001/.test(body45()), 'a handoff outside the range is left out');
-tc.handoffOpen.add('phase-commit');
-tc.render();
-ok(/session 1 → 2/.test(body45()) && /Claude Code · acme-1 · high → Codex · acme-1/.test(body45()), 'a handoff names its sessions and the implementer change');
-ok(/successor thread/.test(body45()) && /opening not recorded/.test(body45()), 'a legacy handoff says what it is and that its opening is unknown');
-ok(/cold/.test(body45()) && /pays · missed/.test(body45()), 'the cold handoff got dearer, so its pays verdict missed');
-block45.open = false;
-tc.handoffOpen.clear();
-tc.setHandoffs(null);
-
 console.log('\n46. Cache spend uses reported lifetime prices and dated, served-model cards');
 const cacheDay = '2026-10-20', cacheNext = '2026-10-21';
 const cacheCard = { uncached_in:2, cache_read:0.2, cache_write:2.5, cache_write_1h:4, cache_write_12h:5, out:10,
@@ -1203,74 +1159,49 @@ ok(tc.priceCacheSaving(cacheSaving({ tokens:null })) === null && tc.priceCacheSa
   'missing saving or TTL stays unknown');
 ok(tc.priceCacheSaving(cacheSaving({ model:'no-price' })) === null, 'an unpriced saved rewrite is unknown');
 
-console.log('\n48. Cache views share range, groups and type filter without losing unknowns');
-const cacheDoc = { version:1, generated:'2026-10-20T10:00:00Z', calls:[
-  cacheCall(), cacheCall({ cause:'ttl_expiry' }), cacheCall({ cause:'handoff' }), cacheCall({ cause:'model_switch' }),
-  cacheCall({ cause:'first' }), cacheCall({ cause:'partial', calls:3, cache_write:150000, cache_write_1h:90000, in:300000, cache_read:90000, out:3000 }),
-  cacheCall({ cause:'unknown', ttl_known:false, cache_write_1h:0 }),
-  cacheCall({ ping:true, producer:'cache_keep_alive', cause:null }),
-  cacheCall({ day:cacheNext }), cacheCall({ model:'no-price', cause:'unknown' }),
-], savings:[cacheSaving(), cacheSaving({ tokens:null, ttl:null })] };
-tc.setGroups(['model']);
-let cr = tc.cacheRows(cacheDoc, [cacheDay], 'all');
-const pricedCacheRow = cr.find((r) => r.labels[0][1] === 'cache-model');
-// Ten priced calls at 0.17 written each, one of them at the base 0.125.
-ok(cr.length === 2 && Math.abs(pricedCacheRow.money.write - (9 * 0.17 + 0.125)) < 1e-9, 'range excludes later calls; spend sums per call');
-ok(JSON.stringify(pricedCacheRow.causes) === JSON.stringify({ ttl_expiry:1, handoff:1, model_switch:1, unknown:2, first:1, partial:3 }),
-  'causes count calls, a summed row by its calls; first writes and appends apart: ' + JSON.stringify(pricedCacheRow.causes));
-ok(pricedCacheRow.ttlUnknown === 1, 'a lifetime-unknown write is priced at the base rate and counted');
-ok(pricedCacheRow.pings === 1 && pricedCacheRow.runs === 2 && pricedCacheRow.unknown.saved === 1,
-  'known savings and unknown runs are both retained');
-ok(cr.find((r) => r.labels[0][1] === 'no-price').unknown.write === 1, 'unpriced spend carries an unknown count');
-cr = tc.cacheRows(cacheDoc, [cacheDay], 'cache_keep_alive');
-ok(cr.length === 1 && cr[0].pings === 1 && cr[0].runs === 2 && Object.values(cr[0].causes).every((n) => n === 0),
-  'the keep-alive type filter includes pings and savings only');
-tc.setGroups(['thread', 'type']);
-cr = tc.cacheRows(cacheDoc, [cacheDay], 'all');
-ok(cr.every((r) => r.labels.map(([d]) => d).join(',') === 'thread,type,model'), 'model stays visible alongside the chosen grouping');
-tc.setGroups(['model_effort']);
-cr = tc.cacheRows(cacheDoc, [cacheDay], 'all');
-ok(cr[0].labels.length === 1 && cr[0].labels[0][1].includes('|high'), 'model:effort grouping keeps its effort without a duplicate model');
-tc.setGroups(['model']);
+console.log('\n48. Efficiency summary computes range net verdict, ROI, missed pings, and real session rewrites');
+const cacheDoc = { version:5, generated:'2026-10-20T10:00:00Z', fields:['day','thread','producer','model','effort','tier','long','ping','cause','ttl_known','calls','in','cache_read','cache_write','out','cache_write_1h','cache_write_12h','missed_pings'], calls:[
+  cacheCall({ cause:'ttl_expiry' }), cacheCall({ cause:'handoff' }), cacheCall({ cause:'model_switch' }),
+  cacheCall({ cause:'unknown' }), cacheCall({ cause:'first' }), cacheCall({ cause:'partial', calls:3 }),
+  cacheCall({ producer:'auxiliary:title', cause:'unknown', calls:9 }),
+  cacheCall({ ping:true, producer:'cache_keep_alive', cause:null, missed_pings:1 }),
+  cacheCall({ day:cacheNext, ping:true, producer:'cache_keep_alive', cause:null }),
+  cacheCall({ ping:true, producer:'cache_keep_alive', model:'no-price', cause:null }),
+], savings:[cacheSaving(), cacheSaving({ tokens:null, ttl:null }), cacheSaving({ zero_saving:true, tokens:null, ttl:null })] };
+let eff = tc.efficiencySummary(cacheDoc, [cacheDay], 'all');
+ok(Math.abs(eff.pingSpend - 0.226) < 1e-9 && Math.abs(eff.avoided - 0.4) < 1e-9, 'range sums ping spend and confirmed avoided rewrites');
+ok(Math.abs(eff.net - (0.4 - 0.226)) < 1e-9 && Math.abs(eff.roi - (0.4 / 0.226)) < 1e-9, 'net saved and ROI are computed over the range');
+ok(eff.pings === 2 && eff.missedPings === 1 && eff.unpricedPings === 1, 'pings, missed pings, and unpriced pings are counted');
+ok(eff.runs === 3 && eff.confirmedRuns === 1 && eff.zeroRuns === 1 && eff.unscoredRuns === 1, 'runs split into confirmed, no-op, and unscored');
+ok(eff.rewrites.total === 4 && eff.rewrites.ttl_expiry === 1 && eff.rewrites.handoff === 1 && eff.rewrites.model_switch === 1 && eff.rewrites.unknown === 1,
+  'session rewrites exclude auxiliary calls, first writes, and partial appends: ' + JSON.stringify(eff.rewrites));
 tc.setCache(cacheDoc);
-document.getElementById('cache-block').open = true;
-tc.renderCacheStats([cacheDay], 'all');
-ok(/unknown/.test(document.getElementById('cache-keep').innerHTML) && /unknown/.test(document.getElementById('cache-spend').innerHTML),
-  'rendered savings and spend expose unknown amounts');
+tc.renderEfficiency([cacheDay], 'all');
+const effHtml = document.getElementById('eff-body').innerHTML;
+ok(/net saved/.test(effHtml) && /1\.8× return/.test(effHtml) && /1 missed/.test(effHtml) && /Session rewrites: 4/.test(effHtml),
+  'rendered efficiency card shows net verdict, ROI badge, missed pings, and rewrite line');
 tc.setCache({ ...cacheDoc, calls:[], savings:[cacheSaving({ tokens:null, ttl:null, pre_tracking:true })] });
-tc.renderCacheStats([cacheDay], 'all');
-ok(getEl('cache-keep').innerHTML.includes('Pre-tracking · 1 before size tracking'),
-  'runs without recorded context size show the pre-tracking label');
-tc.setCache(cacheDoc);
-tc.renderCacheStats([cacheDay], 'all');
-const causesHtml = document.getElementById('cache-causes').innerHTML;
-ok(/TTL expiry/.test(causesHtml) && /Model switch/.test(causesHtml) && /Cause unknown/.test(causesHtml)
-  && /First writes/.test(causesHtml) && /Appends after a read/.test(causesHtml),
-  'rendered cause view names the evidence buckets and the two non-rewrites');
-ok(/1 call at the base rate, lifetime unknown/.test(document.getElementById('cache-spend').innerHTML),
-  'rendered spend says how many writes are at the base rate');
-ok(/next rollup/.test(document.getElementById('cache-note').textContent), 'cache view states its freshness separately from live totals');
+tc.renderEfficiency([cacheDay], 'all');
+ok(/1 pre-tracking/.test(document.getElementById('eff-body').innerHTML),
+  'runs without recorded context size show pre-tracking caveat');
 tc.setCache(null);
-tc.renderCacheStats([cacheDay], 'all');
-ok(/unavailable/.test(document.getElementById('cache-note').textContent) && document.getElementById('cache-spend').innerHTML === '',
-  'older snapshots without cache evidence show a missing state, never stale numbers');
+tc.renderEfficiency([cacheDay], 'all');
+ok(/unavailable/.test(document.getElementById('eff-body').innerHTML),
+  'missing cache evidence shows unavailable state');
 const oldReadCache = lucidos.data.read;
 lucidos.data.read = async () => JSON.stringify({ generated:'old', days:{} });
 await tc.loadCacheStats();
-ok(/unavailable/.test(document.getElementById('cache-note').textContent), 'an older or unsupported cache file is rejected visibly');
-// 0.7.0's first cut wrote one row per call.
+ok(/unavailable/.test(document.getElementById('eff-body').innerHTML), 'an older or unsupported cache file is rejected visibly');
 lucidos.data.read = async () => JSON.stringify({ version:1, generated:'old', calls:[], savings:[] });
 await tc.loadCacheStats();
-ok(/unavailable/.test(document.getElementById('cache-note').textContent), 'a version 1 per-call file waits for the next rollup');
+ok(/unavailable/.test(document.getElementById('eff-body').innerHTML), 'a version 1 per-call file waits for the next rollup');
 lucidos.data.read = async () => JSON.stringify({ version:2, generated:'2026-10-20T10:00:00Z',
   fields:['day','thread','producer','model','effort','tier','long','ping','cause','ttl_known','calls','in','cache_read','cache_write','out','cache_write_1h','cache_write_12h'],
-  calls:[[cacheDay,'cache-thread','claude_code','cache-model','high','',false,false,'partial',true,2,200000,60000,100000,2000,60000,0]], savings:[] });
+  calls:[[cacheDay,'cache-thread','claude_code','cache-model','high','',false,false,'ttl_expiry',true,2,200000,60000,100000,2000,60000,0]], savings:[] });
 await tc.loadCacheStats();
-const loadedRows = tc.cacheRows(tc.cacheDoc, [cacheDay], 'all');
-ok(loadedRows.length === 1 && loadedRows[0].causes.partial === 2 && Math.abs(loadedRows[0].money.write - 0.34) < 1e-9,
+ok(tc.efficiencySummary(tc.cacheDoc, [cacheDay], 'all').rewrites.ttl_expiry === 2,
   'a version 2 file reads its compact rows by field name');
 lucidos.data.read = oldReadCache;
-document.getElementById('cache-block').open = false;
 
 console.log('\n49. Existing totals keep TTL evidence through live, rollup, tier and compact-row paths');
 const ttlBundle = { in:ttlUsage.input_tokens, cache_read:ttlUsage.cache_read_tokens, cache_write:ttlUsage.cache_creation_tokens,
@@ -1374,6 +1305,7 @@ ok(Math.abs(providerTree.reduce((a,n)=>a+(n.cost||0),0) - providerFacts.reduce((
   'provider groups conserve priced spend');
 ok(tc.dimLabel('provider','') === 'Provider not recorded', 'legacy provider is explicitly unknown');
 ok(tc.dimLabel('provider','claude-gateway') === 'Claude Gateway', 'readable provider name');
+ok(tc.dimLabel('provider','github-copilot') === 'GitHub Copilot', 'readable github-copilot provider name');
 ok(tc.chooseDim(['provider'],'model').join(',') === 'provider,model', 'provider nests models');
 ok(tc.providerOfKey('p|m||provider=a%7Cb|cache_ttl_unknown') === 'a|b', 'provider key decoding preserves separators');
 const planNode = providerTree.find(n=>n.id==='chatgpt-plan');

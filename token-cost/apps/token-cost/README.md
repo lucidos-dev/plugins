@@ -5,6 +5,7 @@ makes: chat turns, trigger fires, and coding-agent sessions alike.
 
 ## Changelog
 
+- **0.8.5** Fold Trigger into Analysis group-by, replace the bottom accordions with a compact Cache efficiency card (net keep-alive savings, ROI and session rewrites), classify `copilot` as its own top-level type (**Copilot**), label chat turns as **Lucidos Agent**, and format amounts down to 0.10 at two decimals.
 - **0.8.4** Classify `pi` as its own top-level type (**Pi**) instead of folding Pi coding-agent calls under Auxiliary, and include `pi` in handoff rollup queries.
 - **0.8.3** Fix cache rollup performance at PostgreSQL's default work memory, make the Thread cost snapshot incremental, and run it through a detached launcher so rebuilds can finish beyond the 300-second trigger limit.
 
