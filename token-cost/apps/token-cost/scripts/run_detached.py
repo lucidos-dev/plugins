@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 
 TIMEOUT_S = 3000
+# The lucidos CLI's message when the engine refuses connections (stopped or restarting).
+ENGINE_DOWN = "Is the engine running?"
 
 
 def run_rollup(workspace: Path, state: Path, lock_fd: int, timeout: float) -> None:
@@ -53,6 +55,10 @@ def report_previous(state: Path) -> bool:
             tail = log.read().decode(errors="replace").strip()
     except FileNotFoundError:
         tail = ""
+    if status["rc"] and ENGINE_DOWN in tail:
+        # The engine was stopped or restarting; the next run catches up from the last seq.
+        print(f"previous rollup skipped: engine unreachable ({status['seconds']}s)")
+        return False
     if status["rc"]:
         print(f"previous detached rollup failed ({status['why']}, "
               f"{status['seconds']}s). Log tail:\n{tail}", file=sys.stderr)
