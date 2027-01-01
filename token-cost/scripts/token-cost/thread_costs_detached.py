@@ -15,6 +15,8 @@ import time
 from pathlib import Path
 
 TIMEOUT_S = 1800
+# The lucidos CLI's message when the engine refuses connections (stopped or restarting).
+ENGINE_DOWN = "Is the engine running?"
 
 
 def run_snapshot(workspace: Path, state: Path, lock_fd: int, timeout: float) -> None:
@@ -58,6 +60,10 @@ def report_previous(state: Path) -> bool:
             tail = log.read().decode(errors="replace").strip()
     except FileNotFoundError:
         tail = ""
+    if status["rc"] and ENGINE_DOWN in tail:
+        # The engine was stopped or restarting; the next run catches up from the last seq.
+        print(f"previous snapshot skipped: engine unreachable ({status['seconds']}s)")
+        return False
     if status["rc"]:
         print(f"previous detached snapshot failed ({status['why']}, "
               f"{status['seconds']}s). Log tail:\n{tail}", file=sys.stderr)
