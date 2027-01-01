@@ -268,5 +268,52 @@ console.log('\n9. Widget live pricing uses evidenced write lifetimes, tiers and 
   ok(legacy.priceCall(p) === null, 'old compact rates without premiums cannot silently underprice new writes');
 }
 
+console.log('\n10. a short tile keeps the padding of its size');
+{
+  // A one-row tile is under 160px high at normal text size, so the short-tile
+  // rules always apply there. They must not flatten the padding each size sets.
+  const sheet = html.match(/<style>([\s\S]*?)<\/style>/)[1].replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = []; // { sel, body, media } in source order
+  const walk = (text, media) => {
+    for (let i = 0; i < text.length;) {
+      const open = text.indexOf('{', i);
+      if (open < 0) return;
+      let depth = 1, end = open + 1;
+      while (depth) { const ch = text[end++]; depth += ch === '{' ? 1 : ch === '}' ? -1 : 0; }
+      const head = text.slice(i, open).trim(), body = text.slice(open + 1, end - 1);
+      if (head.startsWith('@media')) walk(body, head);
+      else if (!head.startsWith('@')) for (const sel of head.split(',')) rules.push({ sel: sel.trim(), body, media });
+      i = end;
+    }
+  };
+  walk(sheet, '');
+  const mediaOn = (media, w, h) => [...media.matchAll(/max-(width|height):\s*(\d+)px/g)]
+    .every(([, axis, px]) => (axis === 'width' ? w : h) <= Number(px));
+  // The winning declaration for `target` on a tile: highest specificity, then last.
+  const winner = (target, prop, size, w, h) => {
+    const weight = new Map([[target, 0], [`html[data-widget-size] ${target}`, 1], [`html[data-widget-size="${size}"] ${target}`, 1]]);
+    let best = null;
+    for (const r of rules) {
+      if (!weight.has(r.sel) || !mediaOn(r.media, w, h)) continue;
+      const d = r.body.match(new RegExp(`(?:^|;)\\s*${prop}:\\s*([^;]+)`));
+      if (d && (!best || weight.get(r.sel) >= best.weight)) best = { weight: weight.get(r.sel), value: d[1].trim() };
+    }
+    return best && best.value;
+  };
+  for (const [place, cell] of [['desk', 158], ['phone', 156]]) {
+    const wide = cell * 2 + 14;
+    const small = winner('body', 'padding', 'small', cell, cell);
+    ok(small === 'var(--space-md)', `${place} small: ${small}`);
+    const medium = winner('body', 'padding', 'medium', wide, cell);
+    ok(medium === 'var(--space-md) var(--space-lg)', `${place} medium: ${medium}`);
+    const gap = winner('body', 'gap', 'medium', wide, cell);
+    ok(gap === 'var(--space-sm) var(--space-lg)', `${place} medium gap: ${gap}`);
+    const button = winner('.scope button', 'padding', 'medium', wide, cell);
+    ok(button === '0.25rem var(--space-sm)', `${place} scope button: ${button}`);
+    const large = winner('body', 'padding', 'large', wide, wide);
+    ok(large === 'var(--space-lg)', `${place} large: ${large}`);
+  }
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
