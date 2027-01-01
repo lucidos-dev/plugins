@@ -189,7 +189,8 @@ ok(inOrder===3, 'in order: 3 priced calls, got '+inOrder);
 ok(reversed===inOrder, 'reversed delivery gives the same total, got '+reversed);
 ok(shuffled===inOrder, 'shuffled delivery gives the same total, got '+shuffled);
 
-console.log('\n11. a voice model billed by the minute');
+console.log('\n11. provider voice reports');
+const voiceFixture = JSON.parse(fs.readFileSync(new URL('./fixtures/voice-reports.json', import.meta.url), 'utf8'));
 tc.setPricing({
   currency:'USD',
   models:{
@@ -199,19 +200,43 @@ tc.setPricing({
                  long:{ threshold_tokens:272000, uncached_in:10, cache_write:0, cache_read:1, out:45 } },
     'claude-opus-5': { uncached_in:5, cache_write:6.25, cache_read:0.5, out:25 },
   },
+  voice_models: voiceFixture.voice_models,
   producers:{}, fx:{ rates:{USD:1} },
 });
-const zeroTokens = { calls:1, in:0, cache_read:0, cache_write:0, out:0, seconds:120,
-                     long:{in:0,out:0,cache_read:0,cache_write:0} };
-ok(Math.abs(tc.costOf('gpt-live-1', zeroTokens, zeroTokens.long) - 0.10) < 1e-9,
-   'two minutes of GPT-Live costs $0.10, not $0.00, got '+tc.costOf('gpt-live-1', zeroTokens, zeroTokens.long));
-const noSeconds = { ...zeroTokens, seconds:0 };
-ok(tc.costOf('gpt-live-1', noSeconds, noSeconds.long) === 0, 'a session with no duration costs nothing');
-// A per-minute card must not also charge for whatever tokens happen to arrive.
-const withTokens = { calls:1, in:10000, cache_read:0, cache_write:0, out:5000, seconds:60,
-                     long:{in:0,out:0,cache_read:0,cache_write:0} };
-ok(Math.abs(tc.costOf('gpt-live-1', withTokens, withTokens.long) - 0.05) < 1e-9,
-   'per_minute replaces the token rates rather than adding to them');
+const beforeVoice = tc.daily;
+const liveVoice = { ...beforeVoice, days: {}, hours: {}, last_sequence: 100 };
+tc.resetLive();
+tc.setDaily(liveVoice);
+for (const [i, report] of voiceFixture.reports.entries()) {
+  const fact = { seq: 101 + i, created: `${report.day}T12:00:00Z`, thread_id: 'synthetic-thread',
+    event: { type: 'ContextCaptured', producer: 'auxiliary', purpose: 'voice',
+      model: report.model, served_model: 'ignore-this-route', provider: 'openai', usage: report.usage } };
+  ok(tc.pushLive(fact, { quiet: true }), `accepted: ${report.label}`);
+  ok(!tc.pushLive(fact, { quiet: true }), `sequence deduplication: ${report.label}`);
+  const only = {};
+  tc.foldCall(only, tc.live.at(-1));
+  const [[key, u]] = Object.entries(only);
+  const cost = tc.costOf(report.model, u, u.long, report.day);
+  ok(key === `auxiliary:voice|${report.model}||provider=openai|voice=${report.evidence}`, `bucket: ${report.label}`);
+  ok(report.cost === null ? cost === null : cost !== null && Math.abs(cost - report.cost) < 1e-10,
+    `cost: ${report.label} (${cost})`);
+}
+const voiceDay = '2026-12-12';
+const voiceFacts = tc.factsFor(voiceDay, null, false);
+const success = voiceFacts.find(f => f.key.endsWith('gpt-realtime-2.1||provider=openai|voice=modality'));
+ok(success.u.calls === 3 && Math.abs(success.cost - 3 * voiceFixture.reports[0].cost) < 1e-10,
+    'identical successful, failed and canceled reports all count when their sequences differ');
+const storedVoice = tc.seriesForDay(voiceDay);
+tc.setDaily({ ...liveVoice, days: { [voiceDay]: storedVoice }, last_sequence: 116 });
+ok(JSON.stringify(tc.seriesForDay(voiceDay)) === JSON.stringify(storedVoice),
+   'the persisted snapshot consumes the live tail exactly once');
+tc.setDaily({ ...liveVoice, days: { [voiceDay]: { 'auxiliary:voice|gpt-live-1':
+  { calls: 1, in: 0, out: 0, cache_read: 0, cache_write: 0, seconds: 10000 } } } });
+const legacyVoice = tc.seriesForDay(voiceDay)['auxiliary:voice|gpt-live-1'];
+ok(tc.costOf('gpt-live-1', legacyVoice, legacyVoice.long, voiceDay) === null,
+   'legacy artifact wall clock cannot price a voice capture');
+tc.resetLive();
+tc.setDaily(beforeVoice);
 
 console.log('\n12. the long-context tier is the provider\'s, not one global number');
 // 240k on GPT-5.5 is under OpenAI's 272k tier, so it is priced at the short rate
@@ -321,6 +346,29 @@ tc.setDaily({ ...empty, days:{ [today]: { 'main_llm|claude-opus-5': bucket(2, 1e
 tc.render();
 ok(document.getElementById('hero-unpriced').hidden === true, 'with every model priced the note hides');
 ok(!/Unpriced/.test(document.getElementById('an-total').innerHTML), 'and the footer is one row again');
+
+const displayVoice = storedWithDefault();
+displayVoice.voice_models = voiceFixture.voice_models;
+tc.setPricing(displayVoice);
+const missingVoice = { ...bucket(1, 0, 0), voice_calls: 1, voice_incomplete: 1 };
+const partialVoice = { ...missingVoice, voice_timed: 1, voice_ms: 30300 };
+const testDisplayDay = today < voiceDay ? voiceDay : today;
+tc.setDaily({ ...empty, days: { [testDisplayDay]: {
+  'auxiliary:voice|gpt-live-1||voice=missing': missingVoice,
+} }, hours: {} });
+tc.render();
+ok(document.getElementById('hero-cost').querySelector('.live').textContent === 'Unknown',
+   'a range with only unknown voice spend displays Unknown');
+ok(/1 voice report with unknown cost/.test(document.getElementById('hero-voice').textContent),
+   'the dashboard counts voice reports with unknown spend');
+tc.daily.days[testDisplayDay]['auxiliary:voice|gpt-live-1||voice=partial'] = partialVoice;
+tc.render();
+ok(/partial provider duration/.test(document.getElementById('hero-voice').textContent),
+   'priced partial duration has a visible caveat');
+ok(/Unknown/.test(document.getElementById('an-total').innerHTML),
+   'analysis shows unknown spend beside the measured subtotal');
+tc.setDaily({ ...empty, days:{ [today]: { 'main_llm|claude-opus-5': bucket(2, 1e6, 0) } }, hours:{} });
+tc.setPricing(storedWithDefault());
 
 console.log('\n18. the day selector names the zone days are cut in');
 // run.sh pins TZ=Europe/Oslo.

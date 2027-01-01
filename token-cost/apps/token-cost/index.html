@@ -597,6 +597,7 @@
               <span id="hero-unpriced-text"></span>
               <button type="button" class="unpriced-btn" id="hero-unpriced-btn">Add rates</button>
             </div>
+            <div class="hero-unpriced" id="hero-voice" hidden></div>
             <details class="hero-ttl" id="hero-ttl" hidden>
               <summary id="hero-ttl-text"></summary>
               <ul id="hero-ttl-why"></ul>
@@ -1061,13 +1062,13 @@
         for (const c of rows) {
           // Per thread AND session, as the rollup's LAG: the first call of a
           // successor session is a new context, never a re-delivered frame.
-          if (c.producer === 'claude_code') {
+          if (!c.voice_calls && c.producer === 'claude_code') {
             const key = `${c.in}/${c.cache_read}/${c.cache_write}/${c.out}`;
             const scope = `${c.thread}@${c.session || ''}`;
             if (lastUsageByThread.get(scope) === key) continue;
             lastUsageByThread.set(scope, key);
           }
-          if (keepAliveAnchors.has(c.request)) out.push({ ...c, producer: KEEP_ALIVE_TYPE });
+          if (!c.voice_calls && keepAliveAnchors.has(c.request)) out.push({ ...c, producer: KEEP_ALIVE_TYPE });
           else if (c.producer === AGENT && threadOrigins.has(c.thread)) out.push({ ...c, producer: AGENT_PREFIX + threadOrigins.get(c.thread) });
           else out.push(c);
         }
@@ -1456,11 +1457,6 @@
        *  xAI and Gemini Pro word it. A card without one prices that share at
        *  its base rates, as Anthropic bills a [1m] call since 2026-03-13.
        *
-       *  `per_minute` is the third shape: a model billed by wall-clock time
-       *  rather than tokens, priced off the session seconds the rollup
-       *  records. GPT-Live reports every token count as zero, so without this
-       *  a voice call costs a confident $0.00.
-       *
        *  Returns null for an UNPRICED model, never a guess. Every caller sums
        *  the priced share and reports the rest separately.
        *
@@ -1485,11 +1481,66 @@
       function emptyParts() { return { fresh: 0, write: 0, read: 0, out: 0, voice: 0 }; }
       function sumParts(p) { return p.fresh + p.write + p.read + p.out + p.voice; }
       function addParts(a, b) { for (const k in a) a[k] += b[k]; return a; }
+      const VOICE_MEDIA = ['text', 'audio', 'image'];
+      const VOICE_INPUT = VOICE_MEDIA.map(m => `input_${m}_tokens`);
+      const VOICE_CACHE = VOICE_MEDIA.map(m => `cache_read_${m}_tokens`);
+      const VOICE_OUTPUT = ['output_text_tokens', 'output_audio_tokens'];
+      const VOICE_MODALITY = [...VOICE_INPUT, ...VOICE_CACHE, ...VOICE_OUTPUT];
+      const VOICE_FIELDS = ['voice_calls', 'voice_incomplete', 'voice_timed', 'voice_ms',
+                            'voice_tokens', ...VOICE_MODALITY];
+      const voiceCount = v => Number.isSafeInteger(v) && v >= 0;
+      const voiceRate = v => Number.isFinite(v) && v >= 0;
+
+      function voiceReport(u) {
+        const identified = typeof u.voice_session_id === 'string' &&
+          /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(u.voice_session_id);
+        const incomplete = u.voice_incomplete === true;
+        if (identified && voiceCount(u.voice_ms)) {
+          return { voice_calls: 1, voice_evidence: incomplete ? 'partial' : 'duration',
+                   voice_timed: 1, voice_ms: u.voice_ms, voice_incomplete: Number(incomplete) };
+        }
+        const split = u.modality;
+        const groups = [VOICE_INPUT, VOICE_CACHE, VOICE_OUTPUT];
+        const totals = [u.input_tokens, u.cache_read_tokens, u.output_tokens];
+        if (identified && !incomplete && split && totals.every(voiceCount) &&
+            VOICE_MODALITY.every(k => voiceCount(split[k])) &&
+            groups.every((g, i) => g.reduce((sum, k) => sum + split[k], 0) === totals[i]) &&
+            VOICE_CACHE.every((k, i) => split[k] <= split[VOICE_INPUT[i]])) {
+          return { voice_calls: 1, voice_evidence: 'modality', voice_tokens: 1,
+                   ...Object.fromEntries(VOICE_MODALITY.map(k => [k, split[k]])) };
+        }
+        return { voice_calls: 1, voice_evidence: 'missing', voice_incomplete: 1 };
+      }
+
+      function voiceCostParts(model, u, day) {
+        const cards = pricing.voice_models?.[model];
+        if (!Array.isArray(cards)) return null;
+        let card = null;
+        for (const candidate of cards) {
+          if (candidate?.from && candidate.from <= day && (!card || candidate.from >= card.from)) card = candidate;
+        }
+        if (!card || model === 'unknown') return null;
+        if (Object.hasOwn(card, 'per_minute')) {
+          return u.voice_timed === u.voice_calls && voiceRate(card.per_minute)
+            ? { ...emptyParts(), voice: u.voice_ms * card.per_minute / 60000 } : null;
+        }
+        if (u.voice_tokens !== u.voice_calls) return null;
+        const p = emptyParts();
+        for (const [i, medium] of VOICE_MEDIA.entries()) {
+          const r = card[medium];
+          if (!voiceRate(r?.input) || !voiceRate(r?.cached) || (i < 2 && !voiceRate(r?.output))) return null;
+          const cached = u[VOICE_CACHE[i]];
+          p.fresh += (u[VOICE_INPUT[i]] - cached) * r.input / 1e6;
+          p.read += cached * r.cached / 1e6;
+          if (i < 2) p.out += u[VOICE_OUTPUT[i]] * r.output / 1e6;
+        }
+        return p;
+      }
+
       function costParts(model, u, long, day) {
+        if (u.voice_calls) return voiceCostParts(model, u, day);
         const card = rateFor(model, day);
-        if (!card) return null;
-        const minutes = (u.seconds || 0) / 60;
-        if (card.per_minute) return { ...emptyParts(), voice: minutes * card.per_minute };
+        if (!card || card.per_minute) return null;
 
         // A rate left blank on a priced card is 0, not NaN across the total.
         const rates = (c) => ({
@@ -1661,7 +1712,7 @@
       const ttlFields = (b) => Object.fromEntries(WRITE_FIELDS.map((k) => [k, Number(b?.[k]) || 0]));
       const emptyU = () => ({ ...ttlFields(null), calls: 0, cached_calls: 0, uncounted: 0, max_in: 0,
                               in: 0, cache_read: 0, cache_write: 0, out: 0,
-                              seconds: 0,
+                              ...Object.fromEntries(VOICE_FIELDS.map(k => [k, 0])),
                               buckets: [0, 0, 0, 0, 0, 0],
                               long: { in: 0, out: 0, cache_read: 0, cache_write: 0, ...ttlFields(null) },
                               flex: { in: 0, out: 0, cache_read: 0, cache_write: 0, ...ttlFields(null) },
@@ -1673,7 +1724,7 @@
         else { a.cached_calls += b.cached_calls; a.uncounted += b.uncounted || 0; }
         a.max_in = Math.max(a.max_in, b.max_in || 0);
         a.cache_write += b.cache_write; a.out += b.out;
-        a.seconds += b.seconds || 0;
+        for (const k of VOICE_FIELDS) a[k] += b[k] || 0;
         for (let i = 0; i < 6; i++) a.buckets[i] += (b.buckets?.[i] || 0);
         const L = b.long || {};
         a.long.in += L.in || 0; a.long.out += L.out || 0;
@@ -1692,6 +1743,13 @@
         return a;
       }
 
+      // Older artifacts can still be open before the rebuilding rollup lands.
+      // Their voice captures have no usable evidence and their seconds are ignored.
+      function storedUsage(key, u) {
+        return key.startsWith('auxiliary:voice|') && !u.voice_calls
+          ? { ...u, voice_calls: u.calls, voice_incomplete: u.calls } : u;
+      }
+
       /** Merge the persisted rollup with anything seen since its cursor.
        *
        *  Folds by the call's OWN local day rather than only into today. The
@@ -1702,7 +1760,7 @@
       function seriesForDay(day) {
         const out = {};
         for (const [key, v] of Object.entries(daily.days[day] || {})) {
-          out[key] = addU(emptyU(), v);
+          out[key] = addU(emptyU(), storedUsage(key, v));
         }
         for (const c of countedLive()) {
           if (localDay(new Date(c.at)) !== day) continue;
@@ -1719,7 +1777,7 @@
         if (!stored) return null;
         const out = {};
         for (const [key, v] of Object.entries(stored[String(hour)] || {})) {
-          out[key] = addU(emptyU(), v);
+          out[key] = addU(emptyU(), storedUsage(key, v));
         }
         for (const c of countedLive()) {
           const t = new Date(c.at);
@@ -1735,18 +1793,20 @@
         // The rollup's key: producer|model, plus |effort when the call named one.
         const provider = typeof c.provider === 'string' ? c.provider.trim() : '';
         const unknown = (c.cache_write_known || 0) < c.cache_write;
-        const key = `${c.producer}|${c.model}` + (c.effort || provider || unknown ? `|${c.effort || ''}` : '')
-          + (provider ? `|provider=${encodeURIComponent(provider)}` : '') + (unknown ? '|cache_ttl_unknown' : '');
+        const key = `${c.producer}|${c.model}` + (c.effort || provider || unknown || c.voice_evidence ? `|${c.effort || ''}` : '')
+          + (provider ? `|provider=${encodeURIComponent(provider)}` : '')
+          + (c.voice_evidence ? `|voice=${c.voice_evidence}` : '') + (unknown ? '|cache_ttl_unknown' : '');
         const b = out[key] || (out[key] = emptyU());
         const edges = daily.bucket_edges;
         let bi = 0;
         for (let i = edges.length - 1; i >= 0; i--) { if (c.in >= edges[i]) { bi = i; break; } }
         const tokens = { in: c.in, out: c.out, cache_read: c.cache_read, cache_write: c.cache_write, ...ttlFields(c) };
         const none = { in: 0, out: 0, cache_read: 0, cache_write: 0 };
-        const long = isLongCall(c.model, c.in, localDay(new Date(c.at)));
+        const long = !c.voice_calls && isLongCall(c.model, c.in, localDay(new Date(c.at)));
         addU(b, {
           calls: 1, cached_calls: c.cache_read > 0 ? 1 : 0, max_in: c.in,
           ...tokens,
+          ...Object.fromEntries(VOICE_FIELDS.map(k => [k, c[k] || 0])),
           buckets: [0, 0, 0, 0, 0, 0].map((_, i) => (i === bi ? 1 : 0)),
           routed_from: c.asked ? { [c.asked]: 1 } : {},
           long: long ? tokens : none,
@@ -1824,7 +1884,7 @@
         for (const c of Object.values(keyCost)) totalCost += c;
         for (const [key, u] of Object.entries(keyUnpriced)) {
           addU(unpricedU, u);
-          unpricedModels.add(baseModel(key.split('|')[1]));
+          if (!u.voice_calls) unpricedModels.add(baseModel(key.split('|')[1]));
         }
 
         // Hero
@@ -1833,7 +1893,7 @@
         document.getElementById('hero-label-text').textContent =
           isToday ? 'Spend today' : `Spend, ${days.length} day${days.length === 1 ? '' : 's'}`;
         const heroEl = document.getElementById('hero-cost');
-        const heroText = fmtMoney(totalCost);
+        const heroText = unpricedU.voice_calls && total.calls === unpricedU.calls ? 'Unknown' : fmtMoney(totalCost);
         // Reuse the span instead of rebuilding it: replacing innerHTML would
         // drop the element mid-animation, so the bump would never be seen.
         let liveEl = heroEl.querySelector('.live');
@@ -1858,16 +1918,24 @@
         heroEl.title = tailPending ? 'From the last rollup. Calls since then are still loading.' : '';
         document.getElementById('hero-sub').textContent = tailPending
           ? 'From the last rollup · catching up on newer calls…'
-          : `${fmtMoney(totalCost / daysN)} per day average · ${fmtMoney(perCall)} per call`;
+          : pricedCalls ? `${fmtMoney(totalCost / daysN)} per day average · ${fmtMoney(perCall)} per call` : '';
         const heroUnpriced = document.getElementById('hero-unpriced');
-        heroUnpriced.hidden = !unpricedU.calls;
-        if (unpricedU.calls) {
+        const ordinaryUnpriced = unpricedU.calls - unpricedU.voice_calls;
+        heroUnpriced.hidden = !ordinaryUnpriced;
+        if (ordinaryUnpriced) {
           const nModels = unpricedModels.size;
           document.getElementById('hero-unpriced-text').textContent =
-            `Not included: ${fmtInt(unpricedU.calls)} call${unpricedU.calls === 1 ? '' : 's'} on ` +
+            `Not included: ${fmtInt(ordinaryUnpriced)} call${ordinaryUnpriced === 1 ? '' : 's'} on ` +
             `${nModels} unpriced model${nModels === 1 ? '' : 's'}.`;
           document.getElementById('hero-unpriced-btn').dataset.addRate = [...unpricedModels].join('\n');
         }
+        const voiceNote = document.getElementById('hero-voice');
+        const voiceNotes = [];
+        if (unpricedU.voice_calls) voiceNotes.push(`${fmtInt(unpricedU.voice_calls)} voice report${unpricedU.voice_calls === 1 ? '' : 's'} with unknown cost`);
+        const partial = total.voice_incomplete - unpricedU.voice_incomplete;
+        if (partial) voiceNotes.push(`${fmtInt(partial)} voice report${partial === 1 ? '' : 's'} priced from partial provider duration`);
+        voiceNote.hidden = !voiceNotes.length;
+        voiceNote.textContent = voiceNotes.join(' · ');
         renderTtlNote(byKey, keyUnpriced);
 
         document.getElementById('s-calls').textContent = fmtInt(total.calls);
@@ -2104,7 +2172,7 @@
             f = { day, thread: tid, session, key, producer, model, effort, provider: providerOfKey(key), u: emptyU(), cost: null };
             map.set(id, f);
           }
-          addU(f.u, u);
+          addU(f.u, storedUsage(key, u));
         };
         if (withThreads) {
           const src = hour == null ? threadsDaily?.days?.[day] : threadsDaily?.hours?.[day]?.[String(hour)];
@@ -2726,14 +2794,15 @@
         if (total.unpriced.size) {
           const priced = emptyU();
           addU(priced, total.u);
-          for (const k of ['calls', 'cached_calls', 'uncounted', 'in', 'cache_read', 'cache_write', 'out', 'seconds']) {
+          for (const k of ['calls', 'cached_calls', 'uncounted', 'in', 'cache_read', 'cache_write', 'out', ...VOICE_FIELDS]) {
             priced[k] -= total.uUnpriced[k];
           }
           totalEl.innerHTML =
-            totalRow('Total', 'priced', { ...total, u: priced }, fmtMoney(total.cost || 0)) +
-            totalRow('Unpriced', 'not in total', { ...total, u: total.uUnpriced }, '–');
+            (priced.calls ? totalRow('Total', 'priced', { ...total, u: priced }, fmtMoney(total.cost || 0)) : '') +
+            totalRow('Unpriced', 'not in total', { ...total, u: total.uUnpriced },
+              total.uUnpriced.voice_calls ? 'Unknown' : '–');
         } else {
-          totalEl.innerHTML = totalRow('Total', '', total, fmtMoney(total.cost || 0));
+          totalEl.innerHTML = totalRow('Total', total.u.voice_incomplete ? 'includes partial usage' : '', total, fmtMoney(total.cost || 0));
         }
 
         // Bars are cost against the top row. With nothing priced there is no
@@ -2803,14 +2872,15 @@
                        [u.cache_write, 'var(--accent-yellow)'], [u.out, 'var(--accent-purple, color-mix(in srgb, var(--accent) 55%, var(--accent-red)))']];
         const tip = `uncached in ${fmtTok(fresh)}\ncache read ${fmtTok(u.cache_read)}\n` +
           `cache write ${fmtTok(u.cache_write)}\nout ${fmtTok(u.out)}` +
-          (u.seconds ? `\nvoice ${fmtMinutes(u.seconds)}` : '');
+          (u.voice_timed ? `\nProvider duration ${fmtMinutes(u.voice_ms / 1000)}` : '');
         // A voice model billed by the minute reports zero tokens, so its split
         // says the minutes it was charged for instead of an empty bar.
         const split = toks
           ? `<span class="split" data-tooltip-title="Tokens" data-tooltip="${escAttr(tip)}">` +
             parts.map(([n, paint]) => (n ? `<span style="width:${((n / toks) * 100).toFixed(2)}%;background:${paint}"></span>` : '')).join('') +
             '</span>'
-          : (u.seconds ? `${fmtMinutes(u.seconds)} of call` : '–');
+          : (u.voice_timed ? `${fmtMinutes(u.voice_ms / 1000)} provider duration${u.voice_incomplete ? ' (partial)' : ''}`
+            : u.voice_incomplete ? 'Usage unknown' : '–');
         return `<td class="num">${fmtInt(u.calls)}</td>${cached}<td class="num">${hit}</td>` +
           `<td class="num">${ctx}</td><td>${split}</td>`;
       }
@@ -2846,11 +2916,15 @@
         // An attribute value, so the attribute escape: a model id is whatever a
         // request body or a provider reply named, and a quote in it must not
         // close the attribute.
-        const costCell = n.cost === null
+        const voiceUnknown = n.uUnpriced.voice_calls > 0;
+        const voicePartial = n.u.voice_incomplete > n.uUnpriced.voice_incomplete;
+        const costCell = n.cost === null && voiceUnknown
+          ? '<td class="money">Unknown</td>'
+          : n.cost === null
           ? `<td class="money"><button type="button" class="unpriced-btn" ` +
             `data-add-rate="${escAttr([...n.unpriced].join('\n'))}" data-tooltip-title="Unpriced" ` +
             `data-tooltip="Not in the total. Click to add a rate in Settings.">Unpriced</button></td>`
-          : `<td class="money">${fmtMoney(n.cost)}</td>`;
+          : `<td class="money">${fmtMoney(n.cost)}${voiceUnknown ? ' + unknown' : voicePartial ? ' (partial)' : ''}</td>`;
         const w = scale.max > 0 ? ((scale.byCost ? (n.cost || 0) : n.u.calls) / scale.max) * 100 : 0;
         return `<td style="padding-left: calc(${level} * 1.25rem + var(--space-sm))"${tip}>` +
             `<span class="tw">${twisty}</span>${swatch}${subTag}${name}${providerTag}${spanTag}${hereTag}${subCount}${routed}</td>` +
@@ -3277,15 +3351,17 @@
       function pushLive(ev, opts = {}) {
         const quiet = opts.quiet === true;
         const p = ev?.event;
-        if (!p || p.type !== 'ContextCaptured' || !p.usage) return false;
-        const u = p.usage;
+        if (!p || p.type !== 'ContextCaptured' || (!p.usage && p.purpose !== 'voice')) return false;
+        const voice = p.purpose === 'voice';
+        const u = p.usage || {};
+        const count = v => voice ? (voiceCount(v) ? v : 0) : (v || 0);
         const asked = p.model || 'unknown';
         const call = {
           seq: ev.seq,
           at: ev.created || new Date().toISOString(),
-          model: rowModel(asked, p.served_model),
+          model: voice ? asked : rowModel(asked, p.served_model),
           // The id Lucidos asked for, kept only when another model answered.
-          asked: pricedModel(asked, p.served_model) === asked ? null : asked,
+          asked: voice || pricedModel(asked, p.served_model) === asked ? null : asked,
           producer: producerId(p),
           provider: typeof p.provider === 'string' ? p.provider.trim() : '',
           // The thinking level the call asked for (none, low, medium, high...).
@@ -3298,13 +3374,13 @@
           // The thread's agent session, counted from 1. Absent on a call
           // from before the engine stamped it.
           session: p.session == null ? '' : String(p.session),
-          in: u.input_tokens || 0,
-          cache_read: u.cache_read_tokens || 0,
-          cache_write: u.cache_creation_tokens || 0,
-          ...writeBundle(u),
-          out: u.output_tokens || 0,
+          in: count(u.input_tokens),
+          cache_read: count(u.cache_read_tokens),
+          cache_write: voice ? 0 : (u.cache_creation_tokens || 0),
+          ...(voice ? voiceReport(u) : writeBundle(u)),
+          out: count(u.output_tokens),
           // Served on OpenAI's Flex tier, which the card's `flex` rates price.
-          flex: u.service_tier === 'flex',
+          flex: !voice && u.service_tier === 'flex',
         };
 
         // Identity dedupe, and it is the only one applied at arrival: SSE and
@@ -3537,7 +3613,7 @@
         collected.reverse();
         let added = 0;
         for (const r of collected) {
-          if (!r.payload || !r.payload.usage) continue;
+          if (!r.payload || (!r.payload.usage && r.payload.purpose !== 'voice')) continue;
           added += pushLive({
             seq: r.sequence,
             created: r.created,
@@ -3855,6 +3931,7 @@
           currency,
           checked: priceTable?.checked || null,
           models: JSON.parse(JSON.stringify(priceTable?.models || {})),
+          voice_models: priceTable?.voice_models || {},
           ...settingsOf(files[SETTINGS].doc, currency),
         };
         if (!dirty && !saving) { draft = null; touchedModels.clear(); }
@@ -4493,18 +4570,14 @@
           row.appendChild(rateField(labels[key], input));
         }
 
-        // Per-minute rate. Blank for the ordinary token-priced model, which is
-        // nearly all of them; a number here takes over pricing for that card
-        // entirely, because a provider that bills by the clock does not also
-        // bill for the tokens.
+        // Keep legacy cards round-trippable in the workspace override.
         const pm = numInput(card.per_minute ?? '', (v) => {
           if (isNaN(v) || v <= 0) delete card.per_minute; else card.per_minute = v;
           edited();
         });
         pm.step = '0.001';
         pm.placeholder = '–';
-        pm.title = 'Price per minute of wall clock, for a voice model billed by time. '
-                 + 'Set, it replaces the token rates on this card.';
+        pm.title = 'Legacy per-minute field. Voice pricing uses the separate provider voice price table.';
         row.appendChild(rateField('Per minute', pm));
 
         if (ctx.open) {
@@ -4630,8 +4703,8 @@
           'dated in the future waits for its day. ' +
           'A model not listed here is <strong>unpriced</strong>: the dashboard shows it, keeps it out of ' +
           'the total, and offers <strong>Add rate</strong>. A card stays unpriced until it has a number in it. ' +
-          '<strong>Per minute</strong> is for a voice model billed by the clock rather than by tokens: ' +
-          'set it and that card is priced from call duration alone. A long-context tier lives on the card ' +
+          'Voice pricing uses the provider rates served by Lucidos and the recorded provider usage. ' +
+          'A long-context tier lives on the card ' +
           'in the JSON as <code>long</code>. The split between short and long tokens happens in the hourly ' +
           'rollup, which rebuilds every day on its next run when a threshold changes.';
         document.getElementById('fx-base-label').textContent = draft.currency;
