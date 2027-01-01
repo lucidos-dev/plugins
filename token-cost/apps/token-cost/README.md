@@ -5,6 +5,7 @@ makes: chat turns, trigger fires, and coding-agent sessions alike.
 
 ## Changelog
 
+- **0.8.7** Treat an unreachable engine during a restart as a skipped run in the detached rollup and Thread cost snapshot launchers instead of failing the next trigger fire.
 - **0.8.6** Restore the padding inside small and medium Thread cost tiles, which the short-tile layout had flattened to a sliver.
 - **0.8.5** Fold Trigger into Analysis group-by, replace the bottom accordions with a compact Cache efficiency card (net keep-alive savings, ROI and session rewrites), classify `copilot` as its own top-level type (**Copilot**), label chat turns as **Lucidos Agent**, and format amounts down to 0.10 at two decimals.
 - **0.8.4** Classify `pi` as its own top-level type (**Pi**) instead of folding Pi coding-agent calls under Auxiliary, and include `pi` in handoff rollup queries.

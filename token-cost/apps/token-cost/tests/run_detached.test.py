@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "run_detached.py"
+SNAPSHOT_SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "token-cost" / "thread_costs_detached.py"
 
 
 class DetachedRollup(unittest.TestCase):
@@ -102,6 +103,50 @@ print('rollup summary')
         status = json.loads(self.status.read_text())
         self.assertEqual(status["rc"], -1)
         self.assertEqual(status["why"], "timed out after 0.2s")
+
+
+    def test_treats_unreachable_engine_as_skipped(self):
+        self.rollup.write_text("import sys\nsys.exit('Error: connection refused. Is the engine running?')\n")
+        self.assertEqual(self.launch().returncode, 0)
+        self.wait_for(self.worker_finished)
+        self.rollup.write_text("print('recovered')\n")
+        retry = self.launch()
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertIn("previous rollup skipped: engine unreachable", retry.stdout)
+        self.assertEqual(retry.stderr, "")
+        self.wait_for(lambda: self.worker_finished() and json.loads(self.status.read_text())["rc"] == 0)
+
+    def test_snapshot_treats_unreachable_engine_as_skipped(self):
+        state = self.workspace / ".lucidos" / "tmp" / "thread-cost-snapshot" / "runner"
+        status = state / "last-run.json"
+        snap = self.workspace / "data" / "scripts" / "token-cost" / "thread_costs.py"
+        snap.parent.mkdir(parents=True)
+
+        def launch_snap():
+            return subprocess.run(
+                [sys.executable, str(SNAPSHOT_SCRIPT)], cwd=self.workspace.parent, env=self.env,
+                capture_output=True, text=True, timeout=5,
+            )
+
+        def snap_finished():
+            if not status.exists():
+                return False
+            with (state / "snapshot.lock").open("a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return False
+            return True
+
+        snap.write_text("import sys\nsys.exit('Error: connection refused. Is the engine running?')\n")
+        self.assertEqual(launch_snap().returncode, 0)
+        self.wait_for(snap_finished)
+        snap.write_text("print('recovered')\n")
+        retry = launch_snap()
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertIn("previous snapshot skipped: engine unreachable", retry.stdout)
+        self.assertEqual(retry.stderr, "")
+        self.wait_for(lambda: snap_finished() and json.loads(status.read_text())["rc"] == 0)
 
 
 if __name__ == "__main__":
