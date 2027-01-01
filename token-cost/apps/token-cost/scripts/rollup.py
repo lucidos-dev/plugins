@@ -54,20 +54,10 @@ by pair within a thread, so old threads collapse and new ones pass through.
 The LAG runs over each thread's FULL history, not just the touched days, so a
 duplicate straddling midnight is still caught on an incremental run.
 
-VOICE SESSIONS ARE PRICED BY THE SECOND, NOT BY TOKENS
-------------------------------------------------------
-A GPT-Live talker reports every token count as zero (ADR 0181: "A Live turn
-reports zero tokens"), so its `ContextCaptured` rows carry the model and the
-call count and nothing to charge for. What prices it is
-`VoiceSessionEnded.duration_secs`, which every call already writes.
-
-So a second pass sums those seconds into the same (day, hour, producer, model)
-buckets under a `seconds` field, and the app multiplies it by the card's
-`per_minute` rate. The event names no model, so each session takes the model
-from the last voice `ContextCaptured` in its own thread at or before the
-hangup, which is the session that just ended. Seconds are recorded for every
-voice model, Realtime included: a token-priced card ignores them, and the
-minutes are worth seeing either way.
+VOICE PROVIDER REPORTS
+----------------------
+Voice captures carry the model and the provider's duration or modality
+counts. Legacy captures without provider evidence remain unpriced.
 
 LOCAL DAYS, AND PER-HOUR DETAIL FOR THE RECENT ONES
 ---------------------------------------------------
@@ -116,6 +106,7 @@ The cache evidence rebuild streams positional rows to keep the transfer small.
 """
 
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -682,11 +673,6 @@ TZ = local_tz()
 # Spelled once; interpolated rather than bound because these go through psql -c.
 LOCAL_DAY = f"((created AT TIME ZONE '{TZ}')::date)"
 LOCAL_HOUR = f"(extract(hour FROM (created AT TIME ZONE '{TZ}'))::int)"
-# The same two, qualified for a query that joins `events` to itself and so has
-# to say WHICH row's timestamp it means.
-E_DAY = f"((e.created AT TIME ZONE '{TZ}')::date)"
-E_HOUR = f"(extract(hour FROM (e.created AT TIME ZONE '{TZ}'))::int)"
-
 # Each row's cut comes from the card in force on that row's local day. Built
 # in main(), from the price table of that run, and spliced in for this mark.
 LONG_CUT_MARK = "%(long_cut)s"
@@ -724,8 +710,7 @@ KEEP_ALIVE = """(c.payload->>'producer' = 'claude_code' AND EXISTS (
 # or missing). Other producers keep their own id, `purpose` or not: for
 # claude_code and codex it is a transport detail, not a different spend. A
 # purpose is cut to [A-Za-z0-9_.-] because a row key is `producer|model` and a
-# stray `|` would split it. The voice-seconds query uses the same expression, or
-# a session's seconds would land on a row its tokens are not in.
+# stray `|` would split it.
 def producer_id_sql(payload: str = "payload") -> str:
     """The SQL expression for a call's producer id, read from this JSON column."""
     return (
@@ -817,6 +802,7 @@ COPY (
     + """ AS keep_alive
       FROM events c
       WHERE event_type = 'ContextCaptured'
+        AND (payload->>'purpose') IS DISTINCT FROM 'voice'
         AND payload->'usage' IS NOT NULL
         AND sequence <= %(max_seq)s
         AND thread_id IN (
@@ -864,69 +850,68 @@ def psql(sql: str) -> str:
     return r.stdout.strip()
 
 
-# Voice seconds, bucketed exactly like the token rows above.
-#
-# `VoiceSessionEnded` names no model, so each session is attributed to a voice
-# `ContextCaptured` row: the last one in the SAME thread at or before the
-# hangup, which is the session that just ended. Sessions without such a row
-# (no frame or an early failure) fall back to the nearest voice row in time
-# anywhere in the store. Nearest in TIME, not the latest before. A session with no voice row within a day of it
-# is dropped rather than guessed at.
-#
-# The candidate rows are materialised once. There is no index on the payload's
-# purpose, so a correlated subquery would rescan the whole events table per
-# session.
-SECONDS_SQL = (
-    """
-COPY (
-  WITH voice_calls AS MATERIALIZED (
-    SELECT thread_id, sequence, created, payload->>'session' AS session,
-           """
-    + producer_id_sql("payload")
-    + """ AS producer,
-           """
-    + ROW_MODEL
-    + """ AS model, nullif(btrim(payload->>'provider'), '') AS provider
-    FROM events
-    WHERE event_type = 'ContextCaptured' AND payload->>'purpose' = 'voice'
-  )
-  SELECT coalesce(json_agg(row_to_json(t)), '[]'::json) FROM (
-    SELECT
-      to_char("""
-    + E_DAY
-    + """, 'YYYY-MM-DD') AS day,
-      """
-    + E_HOUR
-    + """ AS hour,
-      m.producer,
-      m.model,
-      e.thread_id::text AS thread,
-      m.session,
-      m.provider,
-      sum((e.payload->>'duration_secs')::bigint) AS seconds
-    FROM events e
-    CROSS JOIN LATERAL (
-      SELECT c.producer, c.model,
-             CASE WHEN c.thread_id = e.thread_id AND c.sequence <= e.sequence THEN c.provider END AS provider,
-             CASE WHEN c.thread_id = e.thread_id THEN c.session END AS session
-      FROM voice_calls c
-      WHERE abs(extract(epoch FROM c.created - e.created)) < 86400
-      ORDER BY
-        (c.thread_id = e.thread_id AND c.sequence <= e.sequence) DESC,
-        abs(extract(epoch FROM c.created - e.created))
-      LIMIT 1
-    ) m
-    WHERE e.event_type = 'VoiceSessionEnded'
-      AND e.payload->>'duration_secs' IS NOT NULL
-      AND e.sequence <= %(max_seq)s
-      AND """
-    + E_DAY
-    + """ = ANY (%(days)s)
-    GROUP BY 1, 2, 3, 4, 5, 6, 7
-  ) t
-) TO STDOUT;
+# Read the provider report itself. A plain SELECT preserves JSON escaping.
+# Each capture is one report, even when two turns have identical token counts
+# or a talker and transcriber share a voice session.
+VOICE_SQL = f"""
+SELECT coalesce(json_agg(row_to_json(t)), '[]'::json) FROM (
+  SELECT to_char({LOCAL_DAY}, 'YYYY-MM-DD') AS day,
+         {LOCAL_HOUR} AS hour,
+         coalesce({producer_id_sql()}, 'unknown') AS producer,
+         coalesce(nullif(payload->>'model', ''), 'unknown') AS model,
+         payload->>'reasoning_effort' AS effort,
+         nullif(btrim(payload->>'provider'), '') AS provider,
+         thread_id::text AS thread, payload->>'session' AS session,
+         emitting_trigger_id AS trigger_id, payload->'usage' AS usage
+  FROM events
+  WHERE event_type = 'ContextCaptured' AND payload->>'purpose' = 'voice'
+    AND sequence <= %(max_seq)s AND {LOCAL_DAY} = ANY (%(days)s)
+    AND created >= %(created_from)s AND created < %(created_until)s
+) t;
 """
-)
+
+VOICE_MEDIA = ("text", "audio", "image")
+VOICE_INPUT = tuple(f"input_{m}_tokens" for m in VOICE_MEDIA)
+VOICE_CACHE = tuple(f"cache_read_{m}_tokens" for m in VOICE_MEDIA)
+VOICE_OUTPUT = ("output_text_tokens", "output_audio_tokens")
+VOICE_MODALITY = VOICE_INPUT + VOICE_CACHE + VOICE_OUTPUT
+VOICE_FIELDS = ("voice_calls", "voice_incomplete", "voice_timed", "voice_ms",
+                "voice_tokens", *VOICE_MODALITY)
+
+
+def voice_count(value) -> bool:
+    return type(value) is int and 0 <= value <= 2**53 - 1
+
+
+def voice_row(row: dict) -> dict:
+    usage = row.get("usage")
+    usage = usage if isinstance(usage, dict) else {}
+    names = ("input_tokens", "cache_read_tokens", "output_tokens")
+    counts = [usage.get(name) for name in names]
+    tokens_in, cached, tokens_out = [v if voice_count(v) else 0 for v in counts]
+    duration = usage.get("voice_ms")
+    split = usage.get("modality")
+    session_id = usage.get("voice_session_id")
+    identified = isinstance(session_id, str) and re.fullmatch(
+        r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", session_id, re.I)
+    evidence = "missing"
+    voice = {"voice_calls": 1, "voice_incomplete": 1}
+    if identified and voice_count(duration):
+        incomplete = usage.get("voice_incomplete") is True
+        evidence = "partial" if incomplete else "duration"
+        voice.update(voice_timed=1, voice_ms=duration, voice_incomplete=int(incomplete))
+    elif (identified and usage.get("voice_incomplete") is not True
+          and isinstance(split, dict)
+          and all(voice_count(v) for v in counts)
+          and all(voice_count(split.get(name)) for name in VOICE_MODALITY)
+          and [sum(split[name] for name in group) for group in (VOICE_INPUT, VOICE_CACHE, VOICE_OUTPUT)] == counts
+          and all(split[cr] <= split[i] for i, cr in zip(VOICE_INPUT, VOICE_CACHE))):
+        evidence = "modality"
+        voice.update(voice_tokens=1, voice_incomplete=0, **{name: split[name] for name in VOICE_MODALITY})
+    return {**row, **voice, "voice_evidence": evidence, "calls": 1, "cached_calls": int(cached > 0),
+            "total_in": tokens_in, "cache_read": cached, "cache_write": 0, "out_tok": tokens_out,
+            "max_in": tokens_in, **{f"b{i}": int(lo <= tokens_in < hi)
+                                  for i, (lo, hi) in enumerate(zip(BUCKET_EDGES, (*BUCKET_EDGES[1:], float("inf"))))}}
 
 
 # Bump this whenever the aggregation changes in a way that makes days already
@@ -967,7 +952,8 @@ COPY (
 #  15  evidenced 1-hour/12-hour write counts, per tier; unknown-lifetime
 #      calls stay separate so they cannot hide other calls' priced spend
 #  16  provider splits daily, hourly, thread and trigger buckets; absent stays unknown
-ROLLUP_VERSION = 16
+#  17  provider voice reports replace inferred session wall-clock time
+ROLLUP_VERSION = 17
 
 
 # A thread row is a flat list in this order, trailing zeros dropped. Most
@@ -978,10 +964,11 @@ THREAD_FIELDS = (
     "long.in", "long.cache_read", "long.cache_write", "long.out",
     "flex.in", "flex.cache_read", "flex.cache_write", "flex.out",
     *(prefix + field for prefix in ("", "long.", "flex.") for field in WRITE_FIELDS),
+    *VOICE_FIELDS,
 )
 
 
-def row_key(producer: str, model: str, effort: str | None = None, cache_unknown=False, provider=None) -> str:
+def row_key(producer: str, model: str, effort: str | None = None, cache_unknown=False, provider=None, voice_evidence=None) -> str:
     """Keep producer/model/effort positions readable by existing consumers.
 
     Provider is an optional tagged fourth component, URL-encoded so arbitrary
@@ -990,10 +977,12 @@ def row_key(producer: str, model: str, effort: str | None = None, cache_unknown=
     """
     provider = provider.strip() if isinstance(provider, str) else ""
     key = f"{producer}|{model}"
-    if effort or provider or cache_unknown:
+    if effort or provider or cache_unknown or voice_evidence:
         key += f"|{effort or ''}"
     if provider:
         key += "|provider=" + quote(provider, safe="~()*!.'-")
+    if voice_evidence:
+        key += f"|voice={voice_evidence}"
     if cache_unknown:
         key += "|cache_ttl_unknown"
     return key
@@ -1836,7 +1825,7 @@ def main() -> None:
     head = psql(
         "SELECT coalesce(max(sequence), 0) || '|' || "
         f"coalesce(string_agg(DISTINCT to_char({LOCAL_DAY}, 'YYYY-MM-DD'), ','), '') "
-        "FROM events WHERE event_type IN ('ContextCaptured', 'VoiceSessionEnded') "
+        "FROM events WHERE event_type = 'ContextCaptured' "
         f"AND sequence > {since};"
     )
     max_seq_s, _, day_list = head.partition("|")
@@ -1866,10 +1855,13 @@ def main() -> None:
     # Give PostgreSQL an indexable UTC envelope for the touched local days.
     # Timezone offsets are less than a day. The local-day predicate still
     # decides exactly which threads to read.
-    usage_sql = ceiling(ROLLUP_SQL.replace(LONG_CUT_MARK, long_cut))
-    usage_sql = usage_sql.replace("%(created_from)s", f"'{touched[0]} 00:00:00+00'::timestamptz - interval '24 hours'")
-    usage_sql = usage_sql.replace("%(created_until)s", f"'{touched[-1]} 00:00:00+00'::timestamptz + interval '48 hours'")
-    rows = json.loads(psql(usage_sql))
+    def touched_sql(sql):
+        return (ceiling(sql)
+                .replace("%(created_from)s", f"'{touched[0]} 00:00:00+00'::timestamptz - interval '24 hours'")
+                .replace("%(created_until)s", f"'{touched[-1]} 00:00:00+00'::timestamptz + interval '48 hours'"))
+
+    rows = json.loads(psql(touched_sql(ROLLUP_SQL.replace(LONG_CUT_MARK, long_cut))))
+    voice_rows = [voice_row(row) for row in json.loads(psql(touched_sql(VOICE_SQL)))]
     # A failed read stops the run (psql exits): carrying on would file every
     # agent call of the touched days as unknown, and an incremental run never
     # revisits them.
@@ -1907,12 +1899,16 @@ def main() -> None:
                 dest[field] = dest.get(field, 0) + int(x.get(prefix + field) or 0)
         dst["out"] += int(x["out_tok"])
         dst.setdefault("seconds", 0)
+        if x.get("voice_calls"):
+            for field in VOICE_FIELDS:
+                if x.get(field):
+                    dst[field] = dst.get(field, 0) + x[field]
         for i in range(6):
             dst["buckets"][i] += int(x[f"b{i}"])
-        dst["long"]["in"] += int(x["long_in"] or 0)
-        dst["long"]["out"] += int(x["long_out"] or 0)
-        dst["long"]["cache_read"] += int(x["long_cr"] or 0)
-        dst["long"]["cache_write"] += int(x["long_cw"] or 0)
+        dst["long"]["in"] += int(x.get("long_in") or 0)
+        dst["long"]["out"] += int(x.get("long_out") or 0)
+        dst["long"]["cache_read"] += int(x.get("long_cr") or 0)
+        dst["long"]["cache_write"] += int(x.get("long_cw") or 0)
         # A Flex call over the long cut stays in `long`, so no token is priced
         # twice. Compactor calls, the ones that ask for Flex, are never long.
         flex = dst.setdefault("flex", {"in": 0, "out": 0, "cache_read": 0, "cache_write": 0, **dict.fromkeys(WRITE_FIELDS, 0)})
@@ -1944,11 +1940,11 @@ def main() -> None:
     # The query returns one row per (day, hour, producer, model, effort, thread). The
     # day totals are that summed over hours and threads, so no two views can
     # disagree.
-    for x in rows:
+    for x in itertools.chain(rows, voice_rows):
         kept += int(x["calls"])
         tid = x.get("thread") or ""
         slot = thread_slot(tid, x.get("session"))
-        key = row_key(agent_producer(x["producer"], tid, origins), x["model"], x.get("effort"), x.get("cache_unknown", False), provider=x.get("provider"))
+        key = row_key(agent_producer(x["producer"], tid, origins), x["model"], x.get("effort"), x.get("cache_unknown", False), provider=x.get("provider"), voice_evidence=x.get("voice_evidence"))
         hr = str(int(x["hour"]))
         fold(days[x["day"]].setdefault(key, blank()), x)
         fold(hours[x["day"]].setdefault(hr, {}).setdefault(key, blank()), x)
@@ -1957,24 +1953,6 @@ def main() -> None:
         trigger = call_trigger(tid, x.get("trigger_id"), roots, parents)
         if trigger:
             fold(tr_calls[x["day"]].setdefault(trigger, {}).setdefault(key, blank()), x)
-
-    # Voice seconds land in the same buckets, under their own field. A session
-    # that started before midnight is filed on the day it ENDED, because that
-    # is the row carrying its duration; at these volumes (a handful of calls a
-    # day, none near midnight) splitting one across two days buys nothing.
-    secs = json.loads(psql(ceiling(SECONDS_SQL)))
-    total_secs = 0
-    for x in secs:
-        n = int(x["seconds"] or 0)
-        total_secs += n
-        tid = x.get("thread") or ""
-        slot = thread_slot(tid, x.get("session"))
-        key = row_key(agent_producer(x["producer"], tid, origins), x["model"], provider=x.get("provider"))
-        days[x["day"]].setdefault(key, blank())["seconds"] += n
-        hr = str(int(x["hour"]))
-        hours[x["day"]].setdefault(hr, {}).setdefault(key, blank())["seconds"] += n
-        t_days[x["day"]].setdefault(slot, {}).setdefault(key, blank())["seconds"] += n
-        t_hours[x["day"]].setdefault(hr, {}).setdefault(slot, {}).setdefault(key, blank())["seconds"] += n
 
     # Hourly detail only for the days a single-day selection can reach.
     keep_hours = set(sorted(days)[-HOURS_DAYS:])
@@ -2064,9 +2042,8 @@ def main() -> None:
             "system started it with no trigger); bare main_llm when that cannot be read. "
             f"'thread_origins' lists, per origin, the threads active in the last "
             f"{ORIGIN_WINDOW_DAYS} days, so a live call can be filed before the next run. "
-            "'seconds' is voice "
-            "session wall-clock time, for a model billed by the minute rather than by "
-            "tokens, taken from VoiceSessionEnded.duration_secs. Days are bucketed in "
+            "Voice buckets retain provider milliseconds or validated modality token counts, "
+            "with incomplete reports counted explicitly. Days are bucketed in "
             f"the local timezone ({TZ}). 'hours' holds the same shape keyed by local "
             f"hour, for the most recent {HOURS_DAYS} days only. "
             "Provider is the recorded billing backend in a tagged |provider= URL-encoded key component; "
@@ -2126,7 +2103,7 @@ def main() -> None:
     print(
         f"rolled up {len(touched)} day(s) {touched[0]}..{touched[-1]}, "
         f"seq {since} -> {max_seq}, {kept} usage rows after deduplication, "
-        f"{total_secs}s of voice, {len(handoffs['handoffs'])} handoff(s), "
+        f"{len(voice_rows)} voice report(s), {len(handoffs['handoffs'])} handoff(s), "
         f"{len(triggers['triggers'])} trigger(s)"
     )
 

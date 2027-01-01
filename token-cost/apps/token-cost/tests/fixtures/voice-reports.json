@@ -1,0 +1,316 @@
+{
+  "voice_models": {
+    "gpt-live-1": [
+      {
+        "source": "synthetic",
+        "per_minute": 0.05,
+        "from": "2026-12-12"
+      },
+      {
+        "source": "synthetic",
+        "per_minute": 0.1,
+        "from": "2026-12-13"
+      }
+    ],
+    "gpt-transcribe": [
+      {
+        "source": "synthetic",
+        "per_minute": 0.0045,
+        "from": "2026-12-12"
+      }
+    ],
+    "gpt-realtime-2.1": [
+      {
+        "source": "synthetic",
+        "text": {
+          "input": 4,
+          "cached": 0.4,
+          "output": 24
+        },
+        "audio": {
+          "input": 32,
+          "cached": 0.4,
+          "output": 64
+        },
+        "image": {
+          "input": 5,
+          "cached": 0.5,
+          "output": 0
+        },
+        "from": "2026-12-12"
+      }
+    ],
+    "missing-rate": [
+      {
+        "source": "synthetic",
+        "per_minute": null,
+        "from": "2026-12-12"
+      }
+    ]
+  },
+  "reports": [
+    {
+      "label": "successful Realtime response",
+      "day": "2026-12-12",
+      "model": "gpt-realtime-2.1",
+      "usage": {
+        "voice_session_id": "00000000-0000-4000-8000-000000000001",
+        "input_tokens": 600,
+        "cache_read_tokens": 260,
+        "output_tokens": 160,
+        "modality": {
+          "input_text_tokens": 200,
+          "input_audio_tokens": 300,
+          "input_image_tokens": 100,
+          "cache_read_text_tokens": 100,
+          "cache_read_audio_tokens": 120,
+          "cache_read_image_tokens": 40,
+          "output_text_tokens": 70,
+          "output_audio_tokens": 90
+        }
+      },
+      "evidence": "modality",
+      "cost": 0.014008
+    },
+    {
+      "label": "failed Realtime response with reported usage",
+      "day": "2026-12-12",
+      "model": "gpt-realtime-2.1",
+      "usage": {
+        "voice_session_id": "00000000-0000-4000-8000-000000000001",
+        "input_tokens": 600,
+        "cache_read_tokens": 260,
+        "output_tokens": 160,
+        "modality": {
+          "input_text_tokens": 200,
+          "input_audio_tokens": 300,
+          "input_image_tokens": 100,
+          "cache_read_text_tokens": 100,
+          "cache_read_audio_tokens": 120,
+          "cache_read_image_tokens": 40,
+          "output_text_tokens": 70,
+          "output_audio_tokens": 90
+        }
+      },
+      "evidence": "modality",
+      "cost": 0.014008
+    },
+    {
+      "label": "canceled Realtime response with reported usage",
+      "day": "2026-12-12",
+      "model": "gpt-realtime-2.1",
+      "usage": {
+        "voice_session_id": "00000000-0000-4000-8000-000000000001",
+        "input_tokens": 600,
+        "cache_read_tokens": 260,
+        "output_tokens": 160,
+        "modality": {
+          "input_text_tokens": 200,
+          "input_audio_tokens": 300,
+          "input_image_tokens": 100,
+          "cache_read_text_tokens": 100,
+          "cache_read_audio_tokens": 120,
+          "cache_read_image_tokens": 40,
+          "output_text_tokens": 70,
+          "output_audio_tokens": 90
+        }
+      },
+      "evidence": "modality",
+      "cost": 0.014008
+    },
+    {
+      "label": "canceled Realtime without final usage",
+      "day": "2026-12-12",
+      "model": "gpt-realtime-2.1",
+      "usage": {
+        "voice_session_id": "00000000-0000-4000-8000-000000000001",
+        "voice_incomplete": true
+      },
+      "evidence": "missing",
+      "cost": null
+    },
+    {
+      "label": "transcription paired with talker",
+      "day": "2026-12-12",
+      "model": "gpt-transcribe",
+      "usage": {
+        "voice_session_id": "00000000-0000-4000-8000-000000000001",
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "output_tokens": 0,
+        "voice_ms": 12345
+      },
+      "evidence": "duration",
+      "cost": 0.0009258749999999999
+    },
+    {
+      "label": "single Live final",
+      "day": "2026-12-12",
+      "model": "gpt-live-1",
+      "usage": {
+        "voice_session_id": "00000000-0000-4000-8000-000000000001",
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "output_tokens": 0,
+        "voice_ms": 120000
+      },
+      "evidence": "duration",
+      "cost": 0.1
+    },
+    {
+      "label": "separate Live session retaining last measurement",
+      "day": "2026-12-12",
+      "model": "gpt-live-1",
+      "usage": {
+        "voice_session_id": "00000000-0000-4000-8000-000000000002",
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "output_tokens": 0,
+        "voice_ms": 30300,
+        "voice_incomplete": true
+      },
+      "evidence": "partial",
+      "cost": 0.02525
+    },
+    {
+      "label": "legacy row without session evidence",
+      "day": "2026-12-12",
+      "model": "gpt-live-1",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      },
+      "evidence": "missing",
+      "cost": null
+    },
+    {
+      "label": "legacy row with no usage",
+      "day": "2026-12-12",
+      "model": "gpt-live-1",
+      "usage": null,
+      "evidence": "missing",
+      "cost": null
+    },
+    {
+      "label": "missing provider duration",
+      "day": "2026-12-12",
+      "model": "gpt-live-1",
+      "usage": {
+        "voice_session_id": "00000000-0000-4000-8000-000000000001",
+        "voice_incomplete": true
+      },
+      "evidence": "missing",
+      "cost": null
+    },
+    {
+      "label": "inconsistent modality total",
+      "day": "2026-12-12",
+      "model": "gpt-realtime-2.1",
+      "usage": {
+        "voice_session_id": "00000000-0000-4000-8000-000000000001",
+        "input_tokens": 601,
+        "cache_read_tokens": 260,
+        "output_tokens": 160,
+        "modality": {
+          "input_text_tokens": 200,
+          "input_audio_tokens": 300,
+          "input_image_tokens": 100,
+          "cache_read_text_tokens": 100,
+          "cache_read_audio_tokens": 120,
+          "cache_read_image_tokens": 40,
+          "output_text_tokens": 70,
+          "output_audio_tokens": 90
+        }
+      },
+      "evidence": "missing",
+      "cost": null
+    },
+    {
+      "label": "cached subset violated despite matching totals",
+      "day": "2026-12-12",
+      "model": "gpt-realtime-2.1",
+      "usage": {
+        "voice_session_id": "00000000-0000-4000-8000-000000000001",
+        "input_tokens": 600,
+        "cache_read_tokens": 260,
+        "output_tokens": 160,
+        "modality": {
+          "input_text_tokens": 200,
+          "input_audio_tokens": 300,
+          "input_image_tokens": 100,
+          "cache_read_text_tokens": 210,
+          "cache_read_audio_tokens": 10,
+          "cache_read_image_tokens": 40,
+          "output_text_tokens": 70,
+          "output_audio_tokens": 90
+        }
+      },
+      "evidence": "missing",
+      "cost": null
+    },
+    {
+      "label": "missing modality field",
+      "day": "2026-12-12",
+      "model": "gpt-realtime-2.1",
+      "usage": {
+        "voice_session_id": "00000000-0000-4000-8000-000000000001",
+        "input_tokens": 600,
+        "cache_read_tokens": 260,
+        "output_tokens": 160,
+        "modality": {
+          "input_text_tokens": 200,
+          "input_audio_tokens": 300,
+          "cache_read_text_tokens": 100,
+          "cache_read_audio_tokens": 120,
+          "cache_read_image_tokens": 40,
+          "output_text_tokens": 70,
+          "output_audio_tokens": 90
+        }
+      },
+      "evidence": "missing",
+      "cost": null
+    },
+    {
+      "label": "missing rate",
+      "day": "2026-12-12",
+      "model": "missing-rate",
+      "usage": {
+        "voice_session_id": "00000000-0000-4000-8000-000000000001",
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "output_tokens": 0,
+        "voice_ms": 60000
+      },
+      "evidence": "duration",
+      "cost": null
+    },
+    {
+      "label": "before first card",
+      "day": "2026-12-11",
+      "model": "gpt-live-1",
+      "usage": {
+        "voice_session_id": "00000000-0000-4000-8000-000000000001",
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "output_tokens": 0,
+        "voice_ms": 60000
+      },
+      "evidence": "duration",
+      "cost": null
+    },
+    {
+      "label": "later card",
+      "day": "2026-12-13",
+      "model": "gpt-live-1",
+      "usage": {
+        "voice_session_id": "00000000-0000-4000-8000-000000000001",
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "output_tokens": 0,
+        "voice_ms": 60000
+      },
+      "evidence": "duration",
+      "cost": 0.1
+    }
+  ]
+}

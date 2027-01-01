@@ -222,6 +222,14 @@ A call no card prices is counted, kept out of every total, and named: the
 dashboard says how many calls on how many models it left out, and the Thread
 cost widget says "Not included: N unpriced calls" under its total.
 
+Voice uses Lucidos's dated `voice_models` cards and the model recorded on each
+provider report. Time-billed reports use provider milliseconds. Token-billed
+reports need a complete modality breakdown whose input, cache-read and output
+counts agree with the reported totals. Cached input is billed at the cached
+rate. The dashboard shows known spend for measured partial durations and flags
+reports with missing evidence or rates as unknown. The next rollup rebuilds
+historical buckets and keeps legacy voice captures visible with unknown cost.
+
 ## Prices from Token Cost 0.4
 
 Token Cost 0.4 kept its own prices in `artifacts/token-cost/pricing.json`.

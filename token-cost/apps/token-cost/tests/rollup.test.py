@@ -524,8 +524,6 @@ check("codex keeps its id", producer_id("codex", "voice"), "codex")
 check("a producer-less row stays NULL, as before", producer_id(None, "memory"), None)
 check("the main query files by the producer id",
       f"{rollup.producer_id_sql('payload')} AS producer" in rollup.ROLLUP_SQL, True)
-check("voice seconds join on the same id, or they would land on another row",
-      f"{rollup.producer_id_sql('payload')} AS producer" in rollup.SECONDS_SQL, True)
 check("the keep-alive CASE still sits over it",
       "CASE WHEN keep_alive THEN 'cache_keep_alive' ELSE producer END AS producer" in rollup.ROLLUP_SQL, True)
 check("an auxiliary key reads back as producer|model", rollup.row_key("auxiliary:memory", "m"), "auxiliary:memory|m")
@@ -647,13 +645,13 @@ def qrow(thread, producer, calls, tokens, hour=9, model="gpt-5.5", session=None)
             "b0": calls, "max_in": tokens}
 
 
-def run_origin_main(rows, secs, summaries):
+def run_origin_main(rows, voice, summaries, tmp=None, head="5000|2026-10-10"):
     asked, written = [], []
 
     def fake_psql(sql):
         asked.append(sql)
         if "max(sequence)" in sql and "string_agg" in sql:
-            return "5000|2026-10-10"
+            return head
         if sql.startswith("SELECT count(*)"):
             return str(sum(r["calls"] for r in rows))
         if sql == rollup.PROXY_CUTOVER_SQL:
@@ -664,8 +662,8 @@ def run_origin_main(rows, secs, summaries):
             return json.dumps(summaries)
         if sql == rollup.THREAD_META_SQL:
             return "{}"
-        if "duration_secs" in sql:
-            return json.dumps(secs)
+        if "AS usage" in sql and "= ANY (ARRAY[" in sql and "purpose' = 'voice'" in sql:
+            return json.dumps(voice)
         if "FROM events c" in sql and "GROUP BY" in sql:
             return json.dumps(rows)
         return "[]"
@@ -679,7 +677,7 @@ def run_origin_main(rows, secs, summaries):
 
     real = (rollup.psql, rollup.subprocess.run, rollup.OUT, rollup.THREADS_OUT, rollup.TRIGGERS_OUT,
             rollup.HANDOFFS_OUT, rollup.WS, rollup.psql_rows)
-    tmp = pathlib.Path(tempfile.mkdtemp())
+    tmp = tmp or pathlib.Path(tempfile.mkdtemp())
     rollup.psql, rollup.subprocess.run, rollup.OUT, rollup.THREADS_OUT, rollup.TRIGGERS_OUT, rollup.WS = (
         fake_psql, fake_run, tmp / "daily.json", tmp / "threads-daily.json", tmp / "triggers.json", tmp)
     rollup.HANDOFFS_OUT = tmp / "handoffs.json"
@@ -704,8 +702,7 @@ ROWS = [
     qrow("trig", "auxiliary:title", 4, 400),
     qrow("chat", "claude_code", 6, 600),
 ]
-SECS = [{"day": "2026-10-10", "hour": 9, "producer": "main_llm", "model": "gpt-5.5", "thread": "trig", "seconds": 30}]
-asked, written, exited = run_origin_main(ROWS, SECS, SUMMARIES)
+asked, written, exited = run_origin_main(ROWS, [], SUMMARIES)
 check("the run with origins completes", exited, None)
 day = written[0]["days"]["2026-10-10"] if written else {}
 check("the day holds one key per origin, auxiliary and Claude Code apart", sorted(day), sorted([
@@ -714,7 +711,6 @@ check("the day holds one key per origin, auxiliary and Claude Code apart", sorte
 check("chat calls", day.get("main_llm:chat|gpt-5.5", {}).get("calls"), 3)
 check("trigger calls, its sub-thread included", day.get("main_llm:trigger|gpt-5.5", {}).get("calls"), 6)
 check("a thread with no summary is the bare id", day.get("main_llm|gpt-5.5", {}).get("calls"), 7)
-check("voice seconds land on the row their tokens are in", day.get("main_llm:trigger|gpt-5.5", {}).get("seconds"), 30)
 check("calls are conserved across the split", sum(b["calls"] for b in day.values()), sum(r["calls"] for r in ROWS))
 check("tokens are conserved across the split", sum(b["in"] for b in day.values()), sum(r["total_in"] for r in ROWS))
 hrs = written[0]["hours"]["2026-10-10"] if written else {}
@@ -733,7 +729,7 @@ check("daily.json carries the origins of recently active threads", exported, {
 check("a thread outside the window is not exported", "old-chat" in exported.get("chat", []), False)
 check("the format note names the origin ids", "main_llm:<origin>" in written[0].get("note", ""), True)
 
-asked, written, exited = run_origin_main(ROWS, SECS, RuntimeError("no summaries"))
+asked, written, exited = run_origin_main(ROWS, [], RuntimeError("no summaries"))
 check("an unreadable projection stops the run", exited is not None, True)
 check("and writes nothing, rather than filing every agent call as unknown", written, [])
 
@@ -749,8 +745,6 @@ check("a slot gives back its thread", (rollup.slot_thread("t@2"), rollup.slot_th
 check("the dedupe partitions by thread and session",
       "PARTITION BY thread_id, payload->>'session' ORDER BY sequence" in rollup.ROLLUP_SQL, True)
 check("the rollup groups by session", "payload->>'session' AS session" in rollup.ROLLUP_SQL, True)
-check("voice seconds take the session of their own thread's call",
-      "CASE WHEN c.thread_id = e.thread_id THEN c.session END" in rollup.SECONDS_SQL, True)
 check("a file from before sessions is rebuilt",
       rollup.needs_rebuild({"rollup_version": 13}, {}) is not None, True)
 
@@ -1087,10 +1081,50 @@ check("provider survives hourly aggregation", exported[0]["hours"]["2026-10-10"]
 check("provider survives compact thread rows", sorted(exported[1]["days"]["2026-10-10"]["chat"]), sorted(pday))
 check("SQL reads the recorded provider", "nullif(btrim(payload->>'provider'), '') AS provider" in rollup.ROLLUP_SQL, True)
 check("SQL groups by provider as well", "GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11" in rollup.ROLLUP_SQL, True)
-_, voice_export, err = run_origin_main([dict(qrow("chat", "auxiliary:voice", 2, 0), provider="openai")],
-    [{"day":"2026-10-10", "hour":9, "producer":"auxiliary:voice", "model":"gpt-5.5",
-      "thread":"chat", "provider":"openai", "seconds":60}], {})
-check("voice duration follows the provider", voice_export[0]["days"]["2026-10-10"]["auxiliary:voice|gpt-5.5||provider=openai"]["seconds"], 60)
+voice_fixture = json.loads((HERE / "fixtures" / "voice-reports.json").read_text())
+voice_reports = voice_fixture["reports"]
+voice_rows = [{**r, "hour": 13, "producer": "auxiliary:voice", "thread": "synthetic-thread",
+               "session": "7", "provider": "openai", "trigger_id": "synthetic-trigger"}
+              for r in voice_reports]
+for report in voice_rows:
+    check(report["label"], rollup.voice_row(report)["voice_evidence"], report["evidence"])
+
+def voice_key(model, evidence):
+    return f"auxiliary:voice|{model}||provider=openai|voice={evidence}"
+
+ws = pathlib.Path(tempfile.mkdtemp())
+ws.joinpath("daily.json").write_text(json.dumps({"rollup_version": 16, "last_sequence": 4999,
+    "days": {"2026-12-12": {"auxiliary:voice|gpt-live-1": {"calls": 1, "seconds": 900}}}}))
+asked_voice, voice_export, err = run_origin_main([], voice_rows, {}, ws, "5000|2026-12-11,2026-12-12,2026-12-13")
+check("voice rebuild succeeds", err, None)
+check("voice rebuild starts from zero", any("AND sequence > 0;" in q for q in asked_voice), True)
+check("voice rollup ignores session-ended wall clock",
+      all("VoiceSessionEnded" not in q and "duration_secs" not in q for q in asked_voice), True)
+day = "2026-12-12"
+daily_buckets = voice_export[0]["days"][day]
+final_key = voice_key("gpt-live-1", "duration")
+partial_key = voice_key("gpt-live-1", "partial")
+talker_key = voice_key("gpt-realtime-2.1", "modality")
+check("final duration is emitted once", (daily_buckets[final_key]["calls"], daily_buckets[final_key]["voice_ms"]), (1, 120000))
+check("partial duration is retained", (daily_buckets[partial_key]["voice_incomplete"], daily_buckets[partial_key]["voice_ms"]), (1, 30300))
+check("paired Realtime reports retain modality counts per report", (daily_buckets[talker_key]["voice_tokens"],
+      daily_buckets[talker_key]["cache_read_audio_tokens"]), (3, 360))
+check("paired transcription keeps its own model and measured duration", daily_buckets[voice_key("gpt-transcribe", "duration")]["voice_ms"], 12345)
+check("legacy voice rows remain visible as missing", daily_buckets[voice_key("gpt-live-1", "missing")]["calls"], 3)
+check("hourly usage matches the daily fold", voice_export[0]["hours"][day]["13"], daily_buckets)
+for field in rollup.VOICE_FIELDS:
+    i = voice_export[1]["fields"].index(field)
+    for artifact, key in [(voice_export[1]["days"][day], "synthetic-thread@7"),
+                          (voice_export[3]["calls"][day], "synthetic-trigger")]:
+        packed = artifact[key][talker_key]
+        check(f"{key} retains {field}", packed[i] if i < len(packed) else 0, daily_buckets[talker_key].get(field, 0))
+
+for name, artifact in zip(("daily", "threads-daily", "handoffs", "triggers"), voice_export):
+    ws.joinpath(name + ".json").write_text(json.dumps(artifact))
+asked_voice, incremental, err = run_origin_main([], [voice_rows[-1]], {}, ws, "5001|2026-12-13")
+check("voice incremental run starts from its cursor", any("AND sequence > 5000;" in q for q in asked_voice), True)
+check("voice incremental run preserves untouched days", incremental[0]["days"][day], daily_buckets)
+check("voice incremental rebuild replaces touched day", incremental[0]["days"]["2026-12-13"], voice_export[0]["days"]["2026-12-13"])
 
 check("provider forces a historical rebuild", rollup.needs_rebuild({"rollup_version": 15}, {}) is not None, True)
 
